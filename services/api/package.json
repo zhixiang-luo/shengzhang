@@ -20,7 +20,7 @@
     "@shengzhang/domain": "workspace:*",
     "dotenv": "^18.0.8",
     "fastify": "^5.12.7",
-    "ws": "^8.22.0",
+    "ws": "^8.23.0",
     "zod": "^4.1.11"
   },
   "devDependencies": {
