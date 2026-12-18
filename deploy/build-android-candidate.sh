@@ -28,7 +28,7 @@ pnpm --filter @shengzhang/mobile exec expo prebuild --platform android --no-inst
 cd apps/mobile/android
 grep -Fq "applicationId '$SHENGZHANG_LOCAL_ANDROID_PACKAGE'" app/build.gradle
 ./gradlew --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a \
-  :app:assembleRelease :shengzhang-screen-capture:testReleaseUnitTest
+  :app:assembleRelease :shengzhang-screen-capture:testDebugUnitTest
 
 apk=app/build/outputs/apk/release/app-release.apk
 "$build_tools/apksigner" verify --print-certs "$apk" > "$work/cert.txt"
