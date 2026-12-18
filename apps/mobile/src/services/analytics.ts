@@ -1,4 +1,4 @@
-import type { FeedbackType } from '@shengzhang/contracts';
+import type { FeedbackType, VoiceSaveErrorCode } from '@shengzhang/contracts';
 import Constants from 'expo-constants';
 import { fetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
@@ -18,6 +18,7 @@ export type AnalyticsEventName =
   | 'voice_failed'
   | 'manual_entry_opened'
   | 'manual_transaction_created'
+  | 'quick_capture_saved'
   | 'transaction_updated'
   | 'transaction_deleted'
   | 'stats_opened'
@@ -43,6 +44,7 @@ type AnalyticsProperties = {
   durationMs?: number;
   filterCount?: number;
   feedbackType?: FeedbackType;
+  errorCode?: VoiceSaveErrorCode;
   reason?:
     | 'cancelled'
     | 'permission'

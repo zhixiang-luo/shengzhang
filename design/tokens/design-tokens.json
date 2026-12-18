@@ -14,8 +14,8 @@
     },
     "ink": {
       "primary": "#292624",
-      "secondary": "#726B64",
-      "tertiary": "#A39A91",
+      "secondary": "#5D5751",
+      "tertiary": "#69625B",
       "inverse": "#FFFDF8"
     },
     "accent": {
@@ -29,7 +29,7 @@
     },
     "semantic": {
       "expense": "#9D5657",
-      "income": "#63795E",
+      "income": "#52694D",
       "success": "#638061",
       "warning": "#A77935",
       "danger": "#B34F48",

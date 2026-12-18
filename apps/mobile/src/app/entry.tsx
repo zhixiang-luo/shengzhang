@@ -42,7 +42,7 @@ import {
   resolveCategoryIcon,
   type CategoryIconName,
 } from '../features/categories/categoryIcons';
-import { shouldAutoOpenAmountKeypad } from '../features/entry/entryInteraction';
+import { createEntrySubmitter, savedOutsideMonth, shouldAutoOpenAmountKeypad, subcategoryAfterRootChange } from '../features/entry/entryInteraction';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { useUndoDeleteStore } from '../stores/undoStore';
 import { colors, radii, spacing, typography } from '../theme/tokens';
@@ -83,7 +83,6 @@ function loadEntryState(
     const categories = listCategories(db);
     if (!editingId) {
       const root = categories.find((category) => category.type === 'expense' && category.parentId === null);
-      const firstChild = root ? categories.find((category) => category.parentId === root.id) : null;
       return {
         categories,
         type: 'expense',
@@ -91,7 +90,7 @@ function loadEntryState(
         note: initialNote.trim(),
         occurredAt: now,
         categoryId: root?.id ?? null,
-        subcategoryId: firstChild?.id ?? null,
+        subcategoryId: null,
         error: null,
         ready: true,
       };
@@ -113,7 +112,8 @@ function loadEntryState(
     }
     const occurredAt = new Date(transaction.occurredAt);
     return {
-      categories,
+      categories: listCategories(db, true).filter(category => !category.isArchived ||
+        category.id === transaction.categoryId || category.id === transaction.subcategoryId),
       type: transaction.type,
       amount: (transaction.amountMinor / 100).toFixed(2).replace(/\.00$/, ''),
       note: transaction.note,
@@ -140,13 +140,15 @@ function loadEntryState(
 
 export default function EntryScreen() {
   const db = useDatabase();
-  const params = useLocalSearchParams<{ id?: string; note?: string }>();
+  const params = useLocalSearchParams<{ id?: string; note?: string; viewMonth?: string }>();
   const editingId = typeof params.id === 'string' ? params.id : null;
   const recoveryNote = typeof params.note === 'string' ? params.note : '';
   const [initial] = useState(() => loadEntryState(db, editingId, recoveryNote));
 
   const [allCategories, setAllCategories] = useState(initial.categories);
   const ready = initial.ready;
+  const [submit] = useState(createEntrySubmitter);
+  const [saving, setSaving] = useState(false);
   const [type, setType] = useState<TransactionType>(initial.type);
   const [amount, setAmount] = useState(initial.amount);
   const [note, setNote] = useState(initial.note);
@@ -175,14 +177,16 @@ export default function EntryScreen() {
   }, []);
 
   const rootCategories = useMemo(
-    () => allCategories.filter((category) => category.type === type && category.parentId === null),
-    [allCategories, type],
+    () => allCategories.filter((category) => category.type === type && category.parentId === null &&
+      (!category.isArchived || category.id === categoryId)),
+    [allCategories, type, categoryId],
   );
 
   const selectedRoot = rootCategories.find((category) => category.id === categoryId) ?? null;
   const subcategories = useMemo(
-    () => allCategories.filter((category) => category.parentId === categoryId),
-    [allCategories, categoryId],
+    () => allCategories.filter((category) => category.parentId === categoryId &&
+      (!category.isArchived || category.id === subcategoryId)),
+    [allCategories, categoryId, subcategoryId],
   );
   const newCategoryColor =
     selectedRoot?.color ??
@@ -195,22 +199,19 @@ export default function EntryScreen() {
     amount.length >= 18 ? 20 : amount.length >= 14 ? 24 : amount.length >= 10 ? 28 : 36;
 
   const changeType = (nextType: TransactionType) => {
+    if (type === nextType) return;
     const nextRoots = allCategories.filter(
-      (category) => category.type === nextType && category.parentId === null,
+      (category) => category.type === nextType && category.parentId === null && !category.isArchived,
     );
     const nextRoot = nextRoots[0] ?? null;
-    const nextChild = nextRoot
-      ? allCategories.find((category) => category.parentId === nextRoot.id)
-      : null;
     setType(nextType);
     setCategoryId(nextRoot?.id ?? null);
-    setSubcategoryId(nextChild?.id ?? null);
+    setSubcategoryId(null);
   };
 
   const selectRoot = (category: CategoryRow) => {
-    const firstChild = allCategories.find((candidate) => candidate.parentId === category.id);
+    setSubcategoryId(subcategoryAfterRootChange(categoryId, category.id, subcategoryId));
     setCategoryId(category.id);
-    setSubcategoryId(firstChild?.id ?? null);
   };
 
   const openCategoryModal = () => {
@@ -270,6 +271,7 @@ export default function EntryScreen() {
   };
 
   const save = () => {
+    if (!ready || saving) return;
     const amountMinor = evaluateAmountExpressionToCents(amount);
     if (!amountMinor) {
       setError('请输入有效金额或算式');
@@ -288,16 +290,25 @@ export default function EntryScreen() {
         occurredAt: occurredAt.toISOString(),
         note,
       };
-      if (editingId) {
-        updateTransaction(db, editingId, input);
-        trackAnalyticsEvent('transaction_updated');
-      } else {
-        createTransaction(db, input);
-        trackAnalyticsEvent('manual_transaction_created');
-      }
-      router.back();
+      const saved = submit(() => {
+        if (editingId) updateTransaction(db, editingId, input);
+        else createTransaction(db, input);
+      });
+      if (!saved) return;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '保存失败');
+      return;
+    }
+    setSaving(true);
+    trackAnalyticsEvent(editingId ? 'transaction_updated' : 'manual_transaction_created');
+    router.back();
+    const day = localDateKey(occurredAt);
+    const sourceMonth = params.viewMonth ?? (editingId ? localDateKey(initial.occurredAt).slice(0, 7) : undefined);
+    if (savedOutsideMonth(sourceMonth, day)) {
+      Alert.alert('已保存到 ' + day, '这笔账在其他月份。', [
+        { text: '知道了' },
+        { text: '查看当天', onPress: () => router.push({ pathname: '/search', params: { startDate: day, endDate: day } }) },
+      ]);
     }
   };
 
@@ -407,10 +418,10 @@ export default function EntryScreen() {
           <Text style={styles.headerTitle}>{editingId ? '编辑账单' : '记一笔'}</Text>
           <Pressable
             onPress={save}
-            disabled={!ready}
+            disabled={!ready || saving}
             style={({ pressed }) => [styles.saveButton, pressed && styles.pressed, !ready && styles.disabled]}
           >
-            <Text style={styles.saveText}>保存</Text>
+            <Text style={styles.saveText}>{saving ? '已保存' : '保存'}</Text>
           </Pressable>
         </View>
 
@@ -528,6 +539,18 @@ export default function EntryScreen() {
 
           {subcategories.length > 0 ? (
             <View style={styles.subcategoryWrap}>
+              {!selectedRoot?.isArchived ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: subcategoryId === null }}
+                  onPress={() => setSubcategoryId(null)}
+                  style={[styles.subcategory, subcategoryId === null && styles.subcategorySelected]}
+                >
+                  <Text style={[styles.subcategoryText, subcategoryId === null && styles.subcategoryTextSelected]}>
+                    未细分
+                  </Text>
+                </Pressable>
+              ) : null}
               {subcategories.map((category) => {
                 const selected = category.id === subcategoryId;
                 return (

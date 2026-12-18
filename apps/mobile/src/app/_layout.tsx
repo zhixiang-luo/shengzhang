@@ -12,12 +12,15 @@ import { UpdateProvider } from '../components/UpdateProvider';
 import { DatabaseProvider } from '../db/DatabaseProvider';
 import { migrateDatabase } from '../db/migrations';
 import { trackAnalyticsEvent, trackAppOpenedOnce } from '../services/analytics';
+import { useQuickCaptureAnalytics } from '../services/useQuickCaptureAnalytics';
 import { colors } from '../theme/tokens';
 
 export default function RootLayout() {
   const appStateRef = useRef<AppStateStatus>('active');
   const activeSinceRef = useRef(0);
   const hasBackgroundedRef = useRef(false);
+
+  useQuickCaptureAnalytics();
 
   useEffect(() => {
     activeSinceRef.current = Date.now();
@@ -63,6 +66,7 @@ export default function RootLayout() {
                     <Stack.Screen name="review" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="feedback" options={{ animation: 'slide_from_right' }} />
+                    <Stack.Screen name="import-ledger" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="data-safety" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="categories" options={{ animation: 'slide_from_right' }} />
                     <Stack.Screen name="screen-capture-settings" options={{ animation: 'slide_from_right' }} />

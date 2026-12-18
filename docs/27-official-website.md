@@ -90,11 +90,11 @@ python3 -m http.server 4174 -d deploy/site
 
 HTTPS 使用 Let’s Encrypt 证书，SAN 覆盖 `bigai.xin`、`www.bigai.xin`，有效期至 2027-01-26。`certbot.timer` 自动续期已通过 dry-run；阿里云安全组与 Ubuntu UFW 均已放行 443/TCP。官网 footer 展示 `京ICP备2026073107号` 并链接工信部备案系统。
 
-0.3.3(41) 已完成微信、支付宝真机回归并发布。当前正式安装包为 `0.3.3 (41)`，大小 155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。本机与服务器均没有 OSS/CDN 凭据，因此本轮官网和更新接口使用服务器直连：
+0.3.3(41) 已完成微信、支付宝真机回归并发布。当前正式安装包为 `0.3.3 (41)`，大小 155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。官网和更新接口使用阿里云 OSS + CDN：
 
-`https://bigai.xin/shengzhang/downloads/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3`
+`https://download.bigai.xin/releases/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3`
 
-`download.bigai.xin` 的 OSS 对象仍保留 `0.2.1` 旧包，待 OSS 凭据恢复后再迁回 CDN。旧版可直接覆盖安装并保留本地账本；服务器 `/downloads/shengzhang-android-preview.apk` 只保留作过渡兼容。
+CDN 返回 `200`、`content-length=155851496`，完整下载 SHA-256 与本地正式包一致。旧版可直接覆盖安装并保留本地账本；服务器 `/downloads/shengzhang-android-preview.apk` 只保留作过渡兼容。
 
 首页主文案不展示内部 versionCode，下载链接使用版本化路径并附加 `?download=latest&version=0.3.3`，便于统计下载来源并避免浏览器把旧 APK 当作同一资源继续使用。公开目录只存安装包和发行文件，禁止存放录音、账本、密钥或用户备份。
 

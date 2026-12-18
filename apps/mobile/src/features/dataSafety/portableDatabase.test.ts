@@ -142,6 +142,29 @@ describe('portable database replacement', () => {
     });
   });
 
+  it('restores complete and partial batches with bounded parameter counts', async () => {
+    const database = new DatabaseSync(':memory:');
+    createSchema(database);
+    const executor = createExecutor(database);
+    const counts: number[] = [];
+    const progress: number[] = [];
+    const transactions = Array.from({ length: 129 }, (_, i) => ({
+      ...replacement.transactions[0], id: String(i), note: "今日 ' 午餐 " + i,
+    }));
+    await replacePortableData({
+      ...executor,
+      async runAsync(sql, ...params) {
+        if (sql.startsWith('INSERT INTO transactions')) counts.push(params.length);
+        return executor.runAsync(sql, ...params);
+      },
+    }, { ...replacement, transactions }, (done) => progress.push(done));
+    expect(counts).toEqual([896, 896, 14]);
+    expect(progress).toEqual([0, 64, 128, 129]);
+    expect(database.prepare('SELECT count(*) AS n FROM transactions').get()).toMatchObject({ n: 129 });
+    expect(database.prepare("SELECT note FROM transactions WHERE id = '128'").get()).toMatchObject({ note: "今日 ' 午餐 128" });
+    database.close();
+  });
+
   it('rolls back the whole replacement when a write fails', async () => {
     const database = new DatabaseSync(':memory:');
     createSchema(database);

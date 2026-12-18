@@ -166,7 +166,7 @@
 
   function buildTransactions() {
     const rows = [
-      [0, "food", 1800, "椰椰拿铁", 15, 10, "voice", "咖啡奶茶"],
+      [0, "food", 1800, "椰椰拿铁", 15, 10, "voice", null],
       [0, "transport", 1800, "打车回家", 12, 51, "voice", "打车"],
       [0, "food", 2600, "午饭", 12, 26, "voice", "午餐"],
       [1, "shopping", 8640, "周末采购", 18, 35, "manual", "日用品"],
@@ -213,6 +213,7 @@
     transactions: [],
     selectedMonth: currentMonth,
     filter: { type: "all", category: "all" },
+    statsDetail: null,
     user: {
       loggedIn: false,
       nickname: "小满",
@@ -453,6 +454,11 @@
     return [...groups.values()];
   }
 
+  function dailyLabel(rows) {
+    const { income, expense } = totals(rows);
+    return [income && `收 ¥${money(income)}`, expense && `支 ¥${money(expense)}`].filter(Boolean).join("　");
+  }
+
   function renderLedger() {
     const allTransactions = filteredTransactions(monthTransactions());
     const groups = groupedTransactions(allTransactions);
@@ -467,7 +473,6 @@
           </div>
           <div class="header-actions">
             <button class="icon-button tinted" type="button" data-action="open-filter" aria-label="筛选账单" style="${filterActive ? "color:var(--accent-deep)" : ""}">${icon("filter", 18, 1.9)}</button>
-            <button class="icon-button tinted" type="button" data-action="open-editor" aria-label="手动记账">${icon("plus", 19, 2)}</button>
             <button class="avatar-button" type="button" data-action="nav-settings" aria-label="打开设置">${state.user.loggedIn ? "满" : "游"}</button>
           </div>
         </header>
@@ -478,16 +483,17 @@
             ? `
               <div class="empty-state">
                 <div class="empty-illustration"><img src="assets/pig.svg" alt=""></div>
-                <h2>今天还没有账单</h2>
-                <p>按住中间的按钮，说一句“午饭 25”，第一笔就记好了。</p>
-                <button class="btn btn-accent" type="button" data-action="open-voice">${icon("mic", 17, 2)} 说第一笔</button>
+                <h2>${state.selectedMonth.getMonth() + 1} 月暂无账单</h2>
+                <p>按住说话，或手动选择日期补记。</p>
+                <button class="btn btn-accent" type="button" data-action="open-voice">${icon("mic", 17, 2)} 说一笔</button>
+                <button class="text-button" type="button" data-action="open-editor">加一笔</button>
                 <button class="text-button" type="button" data-action="try-demo">载入演示数据</button>
               </div>
             `
             : `
               <div class="section-heading">
-                <h2>${filterActive ? "筛选结果" : "最近账单"}</h2>
-                <button class="text-button" type="button" data-action="open-filter">${filterActive ? "修改筛选" : "全部账单"}</button>
+                <h2>${filterActive ? "筛选结果" : "账单明细"}</h2>
+                <button class="text-button" type="button" data-action="open-editor">＋ 手动记</button>
               </div>
               ${
                 groups.length
@@ -498,7 +504,7 @@
                           <section class="date-group">
                             <div class="date-head">
                               <strong>${dateGroupLabel(group[0].occurredAt)}</strong>
-                              <span>${group.length} 笔</span>
+                              <span>${dailyLabel(group)}</span>
                             </div>
                             <div class="transaction-list">${group.map(renderTransactionRow).join("")}</div>
                           </section>
@@ -622,17 +628,16 @@
             </div>
           </div>
           <div class="rank-list">
-            ${topCategories
-              .slice(0, 4)
+            ${categoryTotals
               .map(
                 (row) => `
-                  <div class="rank-row">
+                  <details ${state.statsDetail?.categoryId === row.category.id ? "open" : ""}><summary class="rank-row">
                     ${categoryIconHtml(row.category, 33, "rank-icon")}
                     <div class="rank-main">
                       <div class="rank-label"><span>${esc(row.category.name)}</span><strong>¥ ${money(row.amount)}</strong></div>
                       <div class="rank-track"><div class="rank-fill" style="width:${summary.expense ? Math.max(3, (row.amount / topCategories[0].amount) * 100) : 0}%;background:${row.category.fg}"></div></div>
                     </div>
-                  </div>
+                  </summary>${renderStatsChildren(transactions, row.category.id)}</details>
                 `
               )
               .join("")}
@@ -645,6 +650,27 @@
       </section>
       ${renderBottomNav("stats")}
     `;
+  }
+
+  function renderStatsChildren(transactions, categoryId) {
+    const totals = new Map();
+    for (const entry of transactions) {
+      if (entry.type !== 'expense' || entry.categoryId !== categoryId) continue;
+      const name = entry.subcategory || '';
+      totals.set(name, (totals.get(name) || 0) + entry.amount);
+    }
+    return [...totals].map(([name, amount]) => `<button type="button" class="settings-row" data-action="stats-search" data-category="${esc(categoryId)}" data-sub="${esc(name || '')}"><span class="settings-main">${esc(name || '未细分')}</span>¥ ${money(amount)} ›</button>`).join('');
+  }
+
+  function renderStatsSearch() {
+    const { categoryId, subcategory, day } = state.statsDetail;
+    const transactions = monthTransactions();
+    const rows = day
+      ? transactions.filter((entry) => new Date(entry.occurredAt).getDate() === day)
+      : transactions.filter((entry) => entry.type === 'expense' && entry.categoryId === categoryId && (entry.subcategory || '') === subcategory);
+    const title = day ? '搜索结果' : subcategory ? `${subcategory}明细` : `${getCategory(categoryId).name} · 未细分`;
+    const period = `${monthLabel(state.selectedMonth)}${day ? `${day}日` : ''}`;
+    return `<section class="screen"><header class="subpage-header"><button class="icon-button" type="button" data-action="go-back" aria-label="返回统计">${icon('back', 22, 2)}</button><h1>搜索账单</h1></header><div class="section-heading"><h2>${esc(title)}</h2><span>${period} · ${rows.length} 笔</span></div><div class="transaction-list">${rows.map(renderTransactionRow).join('')}</div></section>`;
   }
 
   function settingsRow({ action, iconName, title, subtitle, value, toggle, danger = false }) {
@@ -939,6 +965,7 @@
                 ? `
                   <div class="entry-section-label">子分类（可选）</div>
                   <div class="subcategory-chips">
+                    <button class="sub-chip ${!editor.subcategory ? "active" : ""}" type="button" data-action="editor-subcategory" data-value="">未细分</button>
                     ${(selected.subs || []).map((sub) => `<button class="sub-chip ${editor.subcategory === sub ? "active" : ""}" type="button" data-action="editor-subcategory" data-value="${esc(sub)}">${esc(sub)}</button>`).join("")}
                   </div>
                 `
@@ -1062,6 +1089,8 @@
     }
     if (voice.phase === "result" || voice.phase === "confirm") {
       const confirm = voice.phase === "confirm";
+      const { income, expense } = totals(voice.entries);
+      const net = income - expense;
       return voiceShell(`
         <div class="voice-result">
           <div class="voice-result-head">
@@ -1082,7 +1111,7 @@
                     ${categoryIconHtml(category, 37)}
                     <div class="voice-entry-copy">
                       <strong>${esc(entry.note || entry.subcategory || category.name)}</strong>
-                      <span>${esc(entry.subcategory || category.name)} · 今天</span>
+                      <span>${esc(entry.subcategory || category.name)} · ${dateGroupLabel(entry.occurredAt || now)}</span>
                     </div>
                     <span class="voice-entry-amount ${entry.type === "income" ? "income" : ""}">${entry.type === "income" ? "+" : "−"}¥${money(entry.amount)}</span>
                   </button>
@@ -1090,6 +1119,7 @@
               })
               .join("")}
           </div>
+          ${income && expense ? `<p class="caption">净变化 ${net > 0 ? "+" : net < 0 ? "−" : ""}¥${money(Math.abs(net))}</p>` : ""}
           <div class="voice-result-actions">
             ${
               confirm
@@ -1201,6 +1231,8 @@
     const date = new Date(state.selectedMonth.getFullYear(), state.selectedMonth.getMonth(), day);
     const transactions = monthTransactions().filter((transaction) => new Date(transaction.occurredAt).getDate() === day);
     const summary = totals(transactions);
+    const preview = state.screen === 'stats' && transactions.length > 5;
+    const shown = preview ? transactions.slice(0, 5) : transactions;
     return `
       <div class="modal-layer">
         <div class="sheet">
@@ -1209,7 +1241,8 @@
             <div><h2>${date.getMonth() + 1}月${day}日</h2><p>${transactions.length} 笔 · 支出 ¥${money(summary.expense)}</p></div>
             <button class="icon-button" type="button" data-action="close-modal" aria-label="关闭当日明细">${icon("close", 20, 2)}</button>
           </div>
-          ${transactions.length ? `<div class="transaction-list">${transactions.map(renderTransactionRow).join("")}</div>` : `<div class="empty-state" style="min-height:220px"><div class="empty-illustration" style="width:80px;height:80px;border-radius:26px"><img src="${"assets/pig.svg"}" alt=""></div><h2>这天没有账单</h2><p>点选有支出的柱子，可以看到具体明细。</p></div>`}
+          ${shown.length ? `<div class="transaction-list">${shown.map(renderTransactionRow).join("")}</div>` : `<div class="empty-state" style="min-height:220px"><div class="empty-illustration" style="width:80px;height:80px;border-radius:26px"><img src="${"assets/pig.svg"}" alt=""></div><h2>这天没有账单</h2><p>点选有支出的柱子，可以看到具体明细。</p></div>`}
+          ${preview ? `<button class="settings-row" type="button" data-action="stats-day-search" data-day="${day}">查看当天全部账单 ${icon('right', 15, 2)}</button>` : ''}
           <div class="sheet-actions"><button class="btn btn-soft btn-block" type="button" data-action="close-modal">完成</button></div>
         </div>
       </div>
@@ -1312,6 +1345,10 @@
             <button class="btn" type="button" data-action="export-csv">
               ${icon("chart", 20, 1.9)}
               <span class="action-copy"><strong>CSV 表格</strong><span>适合在 Excel、Numbers 中查看和分析</span></span>
+            </button>
+            <button class="btn" type="button" data-action="verify-json">
+              ${icon("check", 20, 1.9)}
+              <span class="action-copy"><strong>验证备份</strong><span>检查演示文件和笔数，不会覆盖本机账本</span></span>
             </button>
             <button class="btn" type="button" data-action="import-json">
               ${icon("refresh", 20, 1.9)}
@@ -1498,6 +1535,9 @@
         break;
       case "stats":
         screen = renderStats();
+        break;
+      case "stats-search":
+        screen = renderStatsSearch();
         break;
       case "settings":
         screen = renderSettings();
@@ -1696,7 +1736,7 @@
         categoryId: entry.categoryId,
         subcategory: entry.subcategory,
         note: entry.note,
-        occurredAt: new Date(now.getTime() - index * 60000).toISOString(),
+        occurredAt: entry.occurredAt || new Date(now.getTime() - index * 60000).toISOString(),
         source: "voice",
         createdAt: new Date().toISOString()
       });
@@ -1835,7 +1875,7 @@
       type: state.editor.type,
       amount: Math.round(amountValue * 100),
       categoryId: state.editor.categoryId,
-      subcategory: state.editor.subcategory || category.subs[0] || category.name,
+      subcategory: state.editor.subcategory || null,
       note: note || category.name,
       occurredAt: Number.isNaN(dateValue.getTime()) ? new Date().toISOString() : dateValue.toISOString(),
       source: "manual",
@@ -2263,6 +2303,14 @@
     const action = actionTarget.dataset.action;
 
     switch (action) {
+      case "stats-search":
+        state.statsDetail = { categoryId: actionTarget.dataset.category, subcategory: actionTarget.dataset.sub };
+        navigate('stats-search');
+        break;
+      case "stats-day-search":
+        state.statsDetail = { day: Number(actionTarget.dataset.day) };
+        navigate('stats-search');
+        break;
       case "finish-onboarding":
         state.screen = "ledger";
         state.stack = ["ledger"];
@@ -2441,8 +2489,8 @@
       }
       case "editor-category": {
         const category = getCategory(actionTarget.dataset.id);
+        if (state.editor.categoryId !== category.id) state.editor.subcategory = "";
         state.editor.categoryId = category.id;
-        state.editor.subcategory = category.subs[0] || category.name;
         renderApp();
         break;
       }
@@ -2549,9 +2597,13 @@
       case "export-csv":
         exportData("csv");
         break;
-      case "import-json":
-        document.getElementById("importBackupInput")?.click();
+      case "verify-json":
+      case "import-json": {
+        const picker = document.getElementById("importBackupInput");
+        picker.dataset.mode = actionTarget.dataset.action;
+        picker.click();
         break;
+      }
       case "nav-categories":
         navigate("categories");
         break;
@@ -2703,22 +2755,39 @@
     try {
       const parsed = JSON.parse(await file.text());
       if (!Array.isArray(parsed.transactions)) throw new Error("缺少 transactions 数组");
-      state.transactions = parsed.transactions;
-      if (Array.isArray(parsed.categories) && parsed.categories.length) {
-        state.categories = parsed.categories.map((category) => ({
-          ...category,
-          subs: Array.isArray(category.subs) ? category.subs : []
-        }));
+      if (event.target.dataset.mode === "verify-json") {
+        toast(`演示文件包含 ${parsed.transactions.length} 笔，账本未变`);
+        return;
       }
-      if (parsed.settings && typeof parsed.settings === "object") {
-        state.settings = { ...state.settings, ...parsed.settings };
-      }
-      state.dataMode = state.transactions.length ? "full" : "empty";
-      state.modal = null;
-      state.screen = "ledger";
-      state.stack = ["ledger"];
-      renderApp();
-      toast(`已恢复 ${state.transactions.length} 笔账单`);
+      showConfirm({
+        title: "恢复这份备份？",
+        body: `本机有 ${state.transactions.length} 笔，演示备份有 ${parsed.transactions.length} 笔。恢复会替换本机账本。`,
+        confirmText: "继续恢复",
+        onConfirm: () => showConfirm({
+          title: "最后确认覆盖",
+          body: "请确认已保存需要保留的本机数据。",
+          confirmText: "确认覆盖",
+          tone: "danger",
+          onConfirm: () => {
+            state.transactions = parsed.transactions;
+            if (Array.isArray(parsed.categories) && parsed.categories.length) {
+              state.categories = parsed.categories.map((category) => ({
+                ...category,
+                subs: Array.isArray(category.subs) ? category.subs : []
+              }));
+            }
+            if (parsed.settings && typeof parsed.settings === "object") {
+              state.settings = { ...state.settings, ...parsed.settings };
+            }
+            state.dataMode = state.transactions.length ? "full" : "empty";
+            state.modal = null;
+            state.screen = "ledger";
+            state.stack = ["ledger"];
+            renderApp();
+            toast(`已恢复 ${state.transactions.length} 笔账单`);
+          }
+        })
+      });
     } catch (error) {
       toast("备份文件格式不正确，请选择声账导出的 JSON", "alert");
     } finally {

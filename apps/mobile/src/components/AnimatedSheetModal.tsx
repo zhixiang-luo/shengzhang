@@ -15,6 +15,7 @@ import {
 type AnimatedSheetModalProps = {
   visible: boolean;
   onRequestClose: () => void;
+  onOpened?: () => void;
   onClosed?: () => void;
   closeAccessibilityLabel: string;
   children: ReactNode;
@@ -24,6 +25,7 @@ type AnimatedSheetModalProps = {
 export function AnimatedSheetModal({
   visible,
   onRequestClose,
+  onOpened,
   onClosed,
   closeAccessibilityLabel,
   children,
@@ -33,11 +35,13 @@ export function AnimatedSheetModal({
   const [progress] = useState(() => new Animated.Value(0));
   const mountedRef = useRef(false);
   const onClosedRef = useRef(onClosed);
+  const onOpenedRef = useRef(onOpened);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     onClosedRef.current = onClosed;
-  }, [onClosed]);
+    onOpenedRef.current = onOpened;
+  }, [onClosed, onOpened]);
 
   useEffect(() => {
     progress.stopAnimation();
@@ -52,7 +56,9 @@ export function AnimatedSheetModal({
       });
       const frame = requestAnimationFrame(() => {
         setMounted(true);
-        animation.start();
+        animation.start(({ finished }) => {
+          if (finished) onOpenedRef.current?.();
+        });
       });
       return () => {
         cancelAnimationFrame(frame);

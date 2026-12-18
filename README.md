@@ -7,7 +7,6 @@
   <img alt="Expo 58" src="https://img.shields.io/badge/Expo-58-292624?logo=expo&logoColor=white" />
   <img alt="React Native 0.88" src="https://img.shields.io/badge/React_Native-0.88-61DAFB?logo=react&logoColor=111111" />
   <img alt="TypeScript 6" src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" />
-  <img alt="Tests 410" src="https://img.shields.io/badge/tests-410_passed-63795E" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-E89A96" /></a>
 </p>
 
@@ -84,13 +83,16 @@ Android 11+ 在微信、支付宝单笔付款详情页，通过控制中心磁�
 | 匿名改进与反馈 | ✅ 设置入口、私有收件箱和每日统计已完成 |
 | 本地 JSON 备份/恢复与 CSV 导出 | ✅ 已完成 |
 | 离线账单搜索与组合筛选 | ✅ 已完成 |
+| 大账本分页与日、月汇总 | ✅ Android `0.3.3` 正式版已通过 OTA 上线，已核对 5 万笔账本的分页和汇总 |
 | 确定性月度回顾与隐私分享卡 | ✅ 代码与双端导出完成，待真机验收 |
 | Android 11+ 付款页快捷记账 | ✅ `0.3.3 (41)` 已发布；微信、支付宝真机通过，连续多笔、语音接续、列表自动刷新与冷启动已验证 |
 | 30–50 条真人语音与双端真机矩阵 | 🚧 进行中 |
 | 隐私中心 | 🚧 进行中 |
 | 微信登录、云备份、会员与支付 | 🧭 外部依赖就绪后再启动 |
 
-项目当前处于 **M5/M6 正式发布阶段**。快捷记账由主动截图直接走云端，在当前微信/支付宝页面显示可编辑卡，点一次“确定收好了”写现有本地账本并收起。保留单图分享；不先 OCR，不把未知金额伪装 0 元，不增加快捷记账二次确认或撤销页。410 项测试、类型检查、Lint、API build 及双端 bundle 通过；原生规则 51 项通过，`0.3.3(41)` 完整 Gradle 构建通过。公开稳定已切到 `0.3.3`，详见 [真机闭环记录](docs/44-quick-accounting-device-verification.md)。
+**[0.3.4 内测准备](docs/发布/0.3.4.md)**　[第一、二阶段修复和验收](docs/评审/2026-12-17-架构与体验/修复验收.md)已覆盖语音断连与取消、日期一致性、恢复保护、弱网录音、手动录入、备份验证和统计。双端资源导出及本地测试通过，尚未发布。真机和真实语音服务待联调。
+
+**0.3.3 发布基线**　快捷记账由主动截图直接走云端，在当前微信/支付宝页面显示可编辑卡，点一次“确定收好了”写现有本地账本并收起。保留单图分享；不先 OCR，不把未知金额伪装 0 元，不增加快捷记账二次确认或撤销页。当时原生规则 51 项通过，`0.3.3(41)` 完整 Gradle 构建通过。公开稳定已切到 `0.3.3`，详见 [真机闭环记录](docs/44-quick-accounting-device-verification.md)。
 
 线上视觉模型已切到 DeepSeek Flash。0.3.3(36) 真机完成同一微信详情页连续 3 次快捷键、随后 2 笔语音、首页/搜索自动刷新和冷启动验证；0.3.3(37) 增加“快捷记账被系统关闭”的低调恢复提示；0.3.3(41) 将控制中心磁贴改为无耳圆脸小猪并正式发布。HyperOS 在强行停止或覆盖安装后会关闭无障碍，App 只能引导用户重新开启，不能静默恢复。
 
@@ -107,7 +109,7 @@ Android 11+ 在微信、支付宝单笔付款详情页，通过控制中心磁�
 - **隐私优先产品观测**：匿名统计激活、留存、功能渗透、语音时延与失败原因，不含金额、分类、备注、录音和转写正文。
 - **匿名反馈闭环**：站内反馈不要求登录，支持选填联系方式；正文进入私有收件箱，日报只统计数量和类型。
 - **确定性月度回顾**：所有回顾事实由本地账单聚合生成，不让模型编造金额、分类或趋势；分享卡默认隐藏具体账目。
-- **可验证质量**：200 条中文 TTS 语音基线全部通过，当前仓库包含 410 项自动化测试。
+- **可验证质量**：200 条中文 TTS 语音基线全部通过，自动化测试和发布验收按版本记录在[发布记录](docs/发布/0.3.4.md)。
 
 ### 架构概览
 
@@ -136,12 +138,12 @@ flowchart LR
 | --- | --- |
 | TypeScript 严格检查 | 通过 |
 | ESLint | 通过 |
-| 自动化测试 | 410 / 410 通过（domain 137 / mobile 122 / API 151） |
-| Expo Doctor | 18 / 20；2 项在线检查受当前网络环境限制 |
-| 中文 TTS 语音评测 | 200 / 200 通过 |
-| 松手到结构化完成 | P50 1.68s / P95 2.20s |
-| Android 正式构建 | `0.3.3 (41)` 完整 Gradle 构建、v2 签名及旧证书连续性通过 |
-| iOS / Android Bundle 导出 | `0.3.3` 通过 |
+| 自动化测试 | 544 / 544 通过（domain 137 / mobile 202 / API 205） |
+| Expo Doctor（历史） | 18 / 20；2 项在线检查受当前网络环境限制 |
+| 中文 TTS 语音评测（历史） | 200 / 200 通过 |
+| 松手到结构化完成（历史） | P50 1.68s / P95 2.20s |
+| Android 正式构建（历史） | `0.3.3 (41)` 完整 Gradle 构建、v2 签名及旧证书连续性通过 |
+| iOS / Android Bundle 导出 | 本地双端离线导出通过 |
 
 `0.3.3 (41)` 为 production 渠道本地构建，`versionCode=41`，签名 SHA-256 `d0249dc6bbe850212eccad3d16ef28eb9b245edcba1aba8bf9f572a767230955`，与 0.2.1–0.3.3(35) 连续；本机文件不进入 Git，构建记录、真机证据和上线记录见 [44号记录](docs/44-quick-accounting-device-verification.md)。上一版0.3.2(23)保留在 [41号记录](docs/41-cloud-overlay-validation.md)，0.3.1(22)及合成模型评测保留在 [38号记录](docs/38-quick-accounting-validation.md)。
 
@@ -256,7 +258,7 @@ python3 -m http.server 4173
 
 ## 下载与发布
 
-最新公开 Android 版为 `0.3.3 (41)`，可从[声账官网下载入口](https://bigai.xin/shengzhang/#download)获取。当前正式包大小 155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。由于本机与服务器均未配置 OSS 凭据，本轮正式下载改用 `https://bigai.xin/shengzhang/downloads/shengzhang-0.3.3-preview.apk` 直连；`download.bigai.xin` 仍保留 0.2.1 旧包，恢复凭据后再迁回 CDN。`0.3.3` 包含原生无障碍浮层、TileService、独立动作、同库写入与单图分享，`minSdkVersion=30`，必须新原生 APK/runtime；不申请 SYSTEM_ALERT_WINDOW。Android 11+ 可覆盖安装并保留本地账本。
+最新公开 Android 版为 `0.3.3 (41)`，可从[声账官网下载入口](https://bigai.xin/shengzhang/#download)获取。当前正式包大小 155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。正式下载通过阿里云 OSS Bucket `shengzhang-releases` 与 CDN `https://download.bigai.xin/releases/shengzhang-0.3.3-preview.apk` 分发；`0.3.3` 包含原生无障碍浮层、TileService、独立动作、同库写入与单图分享，`minSdkVersion=30`，必须新原生 APK/runtime；不申请 SYSTEM_ALERT_WINDOW。Android 11+ 可覆盖安装并保留本地账本。
 
 GitHub Releases 保留每个版本的 Tag 和更新说明作为可追溯记录。[GitHub `v0.3.3` Release](https://github.com/zhixiang-luo/shengzhang/releases/tag/v0.3.3) 已发布并标记为 Latest，附件 `shengzhang-0.3.3.apk` 与官网当前提供的 `0.3.3 (41)` 为同一构建。文件大小、SHA-256 和完整构建记录见 [App 更新与发布文档](docs/30-app-updates.md)。APK 不直接提交到 Git 仓库，避免仓库体积膨胀。
 

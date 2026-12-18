@@ -1,7 +1,8 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import { describe, expect, it } from 'vitest';
 
-import { migrateToVersion3 } from './migrations';
+import { migrateDatabase, migrateToVersion3 } from './migrations';
 
 function createVersion2Database() {
   const database = new DatabaseSync(':memory:');
@@ -65,6 +66,58 @@ function createVersion2Database() {
 }
 
 describe('screen source migration', () => {
+  it('reconciles every old row and permits overlay writes after a v2 upgrade and a v3 reopen', async () => {
+    const db = createVersion2Database();
+    try {
+      db.exec(`
+        PRAGMA user_version = 2;
+        CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        CREATE TABLE backup_state (id INTEGER PRIMARY KEY, status TEXT NOT NULL);
+        INSERT INTO backup_state VALUES (1, 'none');
+        INSERT INTO categories SELECT 'salary','工资','income',NULL,icon,color,1,1,0,created_at,updated_at FROM categories;
+        INSERT INTO voice_batches VALUES ('batch','测试',1,'[]','2026-10-01','2026-10-01');
+        INSERT INTO transactions
+          SELECT 'voice-row','income',4500,currency,'salary',NULL,'2026-11-01T00:00:00+08:00',
+            '', 'voice','batch',0,created_at,updated_at,NULL FROM transactions WHERE id='old-row';
+        INSERT INTO transactions
+          SELECT 'deleted',type,100,currency,category_id,NULL,occurred_at,'','manual',NULL,NULL,
+            created_at,updated_at,updated_at FROM transactions WHERE id='old-row';
+      `);
+      const client = {
+        execAsync: async (sql: string) => db.exec(sql),
+        getFirstAsync: async (sql: string) => db.prepare(sql).get(),
+        runAsync: async (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args),
+      } as unknown as SQLiteDatabase;
+      const rows = () => db.prepare('SELECT * FROM transactions ORDER BY id').all();
+      const before = rows();
+      await migrateDatabase(client);
+      expect(rows()).toEqual(before);
+      expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 3 });
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+      // Match the columns and backup status written by OverlayLedger.save.
+      db.exec(`
+        BEGIN IMMEDIATE;
+        INSERT INTO transactions
+          (id, type, amount_minor, currency, category_id, subcategory_id, occurred_at, note,
+           source, voice_batch_id, voice_entry_index, created_at, updated_at, deleted_at)
+        VALUES ('screen-row','expense',1200,'CNY','food',NULL,'2026-11-02T00:00:00Z','',
+          'screen',NULL,NULL,'2026-11-02T00:00:00Z','2026-11-02T00:00:00Z',NULL);
+        UPDATE backup_state SET status='pending' WHERE id=1;
+        COMMIT;
+      `);
+      const after = rows();
+      await migrateDatabase(client);
+      expect(rows()).toEqual(after);
+      expect(db.prepare('SELECT status FROM backup_state WHERE id=1').get()).toMatchObject({ status: 'pending' });
+      expect(db.prepare(`SELECT SUM(CASE type WHEN 'expense' THEN -amount_minor ELSE amount_minor END)
+        AS net FROM transactions WHERE deleted_at IS NULL`).get()).toMatchObject({ net: 800 });
+      expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' });
+    } finally {
+      db.close();
+    }
+  });
+
   it('preserves existing rows and accepts screen-captured transactions', async () => {
     const database = createVersion2Database();
 
@@ -92,5 +145,6 @@ describe('screen source migration', () => {
           '2026-11-12T10:00:00.000Z',
         ),
     ).not.toThrow();
+    database.close();
   });
 });

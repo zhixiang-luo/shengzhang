@@ -4,6 +4,14 @@ import { describe, expect, it } from 'vitest';
 import type { CategoryRow } from '../../db/categoryRepository';
 import { resolveVoiceDraftEntries } from './voiceMapping';
 
+it('finds a renamed fallback by its stable ID without choosing an archived category', () => {
+  const fallback = { ...categories[2]!, id: 'expense-other', name: '杂项' };
+  const response = { requestId: 'test', transcript: 'fixture', latencyMs: 1,
+    entries: [{ type: 'expense' as const, amountMinor: 500 }], unresolvedFields: [] };
+  expect(resolveVoiceDraftEntries(response, [fallback])[0]?.categoryId).toBe('expense-other');
+  expect(() => resolveVoiceDraftEntries(response, [{ ...fallback, isArchived: true }])).toThrow();
+});
+
 const categories: CategoryRow[] = [
   {
     id: 'food',
@@ -57,6 +65,23 @@ function response(entries: VoiceParseResponse['entries'], transcript = '测试')
 }
 
 describe('resolveVoiceDraftEntries', () => {
+  it.each([
+    ['记到餐饮的午餐，八十元', 'lunch'], ['午餐12元', 'lunch'],
+    ['午餐券12元', null], ['不要记到午餐，八十元', null], ['午餐12元，只记餐饮', null],
+    ['记到交通的午餐，八十元', null],
+  ])('resolves an exact active child from a single entry: %s', (transcript, expected) => {
+    const result = resolveVoiceDraftEntries(response([{ categoryPath: ['餐饮'] }], transcript!), categories);
+    expect(result[0]?.subcategoryId).toBe(expected);
+  });
+
+  it('avoids assigning the shared transcript to multiple entries or an archived child', () => {
+    const entry = { categoryPath: ['餐饮'] as [string] };
+    const batch = resolveVoiceDraftEntries(response([entry, entry], '午餐12元，晚饭15元'), categories);
+    expect(batch.map(item => item.subcategoryId)).toEqual([null, null]);
+    const archived = categories.map(item => ({ ...item, isArchived: item.id === 'lunch' }));
+    expect(resolveVoiceDraftEntries(response([entry], '午餐12元'), archived)[0]?.subcategoryId).toBeNull();
+  });
+
   it('keeps the server-anchored previous-day timestamp unchanged', () => {
     const drafts = resolveVoiceDraftEntries(
       response(

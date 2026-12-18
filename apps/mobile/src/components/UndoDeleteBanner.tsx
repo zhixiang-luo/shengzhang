@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useDatabase } from '../db/DatabaseProvider';
 import { restoreTransaction } from '../db/transactionRepository';
@@ -18,7 +18,13 @@ export function UndoDeleteBanner({ onRestored }: { onRestored: () => void }) {
         <Text style={styles.text}>已删除 1 笔账单</Text>
         <Pressable
           onPress={() => {
-            restoreTransaction(db, deleted.id);
+            try {
+              restoreTransaction(db, deleted.id);
+            } catch {
+              useUndoDeleteStore.getState().setDeleted(deleted);
+              Alert.alert('撤销失败', '这笔账还没恢复，请再试一次。');
+              return;
+            }
             clear();
             onRestored();
           }}

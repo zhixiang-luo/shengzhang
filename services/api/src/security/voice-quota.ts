@@ -15,11 +15,17 @@ export function shanghaiDateKey(date = new Date()): string {
 
 export class InMemoryDailyVoiceQuota implements VoiceQuota {
   private readonly usage = new Map<string, number>();
+  private day = shanghaiDateKey();
 
   constructor(private readonly limit: number) {}
 
   consume(installationId: string): boolean {
-    const key = `${shanghaiDateKey()}:${createHash('sha256').update(installationId).digest('hex')}`;
+    const day = shanghaiDateKey();
+    if (day !== this.day) {
+      this.usage.clear();
+      this.day = day;
+    }
+    const key = createHash('sha256').update(installationId).digest('hex');
     const next = (this.usage.get(key) ?? 0) + 1;
     if (next > this.limit) return false;
     this.usage.set(key, next);

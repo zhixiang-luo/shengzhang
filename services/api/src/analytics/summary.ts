@@ -14,6 +14,8 @@ export type DailyAnalyticsSummary = {
   voiceStarted: number;
   voiceSaved: number;
   voiceFailed: number;
+  quickCaptureSaved: number;
+  quickCaptureEntriesRecorded: number;
   recordedEntries: number;
 };
 
@@ -38,6 +40,7 @@ export type AnalyticsSummary = {
   downloadToActiveRate: number | null;
   activeUsers: number;
   activatedUsers: number;
+  quickCaptureWithoutOpen: number;
   activationRate: number | null;
   appOpens: number;
   appOpensPerActiveUser: number | null;
@@ -58,6 +61,8 @@ export type AnalyticsSummary = {
   voiceLatencyP95Ms: number | null;
   manualEntryOpened: number;
   manualTransactionsCreated: number;
+  quickCaptureSaved: number;
+  quickCaptureEntriesRecorded: number;
   statsOpened: number;
   searchOpened: number;
   searchApplied: number;
@@ -70,6 +75,7 @@ export type AnalyticsSummary = {
   featureUsers: {
     voice: number;
     manual: number;
+    quickCapture: number;
     stats: number;
     search: number;
     review: number;
@@ -78,6 +84,7 @@ export type AnalyticsSummary = {
   platforms: BreakdownSummary[];
   appVersions: BreakdownSummary[];
   failureReasons: Array<{ reason: string; count: number }>;
+  failureCodes: Array<{ code: string; count: number }>;
   daily: DailyAnalyticsSummary[];
 };
 
@@ -188,15 +195,11 @@ export function summarizeAnalytics(
   const downloadEvents = events.filter((event) => event.name === 'download_started');
   const downloadVisitors = uniqueCount(downloadEvents.map((event) => event.installationHash));
   const activeUserEvents = events.filter((event) => event.name === 'app_opened');
-  const activeUsers = uniqueCount(activeUserEvents.map((event) => event.installationHash));
-  const activatedUsers = uniqueCount(
-    events
-      .filter(
-        (event) =>
-          event.name === 'voice_saved' || event.name === 'manual_transaction_created',
-      )
-      .map((event) => event.installationHash),
-  );
+  const activeHashesInPeriod = new Set(activeUserEvents.map((event) => event.installationHash));
+  const activeUsers = activeHashesInPeriod.size;
+  const activeSavers = new Set<string>();
+  const quickCaptureWithoutOpen = new Set<string>();
+  let entriesByActiveUsers = 0;
   const voiceStartedEvents = events.filter((event) => event.name === 'voice_started');
   const voiceCompletedEvents = events.filter((event) => event.name === 'voice_completed');
   const voiceSavedEvents = events.filter((event) => event.name === 'voice_saved');
@@ -208,6 +211,13 @@ export function summarizeAnalytics(
   const manualTransactionsCreated = events.filter(
     (event) => event.name === 'manual_transaction_created',
   ).length;
+  const quickCaptureSavedEvents = events.filter(
+    (event) => event.name === 'quick_capture_saved',
+  );
+  const quickCaptureEntriesRecorded = quickCaptureSavedEvents.reduce(
+    (total, event) => total + (event.properties.entryCount ?? 0),
+    0,
+  );
   const sessionDurations = events
     .filter((event) => event.name === 'app_backgrounded')
     .map((event) => event.properties.durationMs)
@@ -216,9 +226,14 @@ export function summarizeAnalytics(
     .map((event) => event.properties.durationMs)
     .filter((duration): duration is number => typeof duration === 'number');
   const failureReasons = new Map<string, number>();
+  const failureCodes = new Map<string, number>();
   for (const event of voiceFailedEvents) {
     const reason = event.properties.reason ?? 'unknown';
     failureReasons.set(reason, (failureReasons.get(reason) ?? 0) + 1);
+    if (reason === 'save_failed' && event.properties.errorCode) {
+      const errorCode = event.properties.errorCode;
+      failureCodes.set(errorCode, (failureCodes.get(errorCode) ?? 0) + 1);
+    }
   }
   const daily = new Map<
     string,
@@ -230,6 +245,8 @@ export function summarizeAnalytics(
       voiceStarted: number;
       voiceSaved: number;
       voiceFailed: number;
+      quickCaptureSaved: number;
+      quickCaptureEntriesRecorded: number;
       recordedEntries: number;
     }
   >();
@@ -244,6 +261,8 @@ export function summarizeAnalytics(
       voiceStarted: 0,
       voiceSaved: 0,
       voiceFailed: 0,
+      quickCaptureSaved: 0,
+      quickCaptureEntriesRecorded: 0,
       recordedEntries: 0,
     };
     if (event.name === 'site_viewed') entry.siteHashes.add(event.installationHash);
@@ -254,20 +273,31 @@ export function summarizeAnalytics(
     if (event.name === 'download_started') entry.downloadHashes.add(event.installationHash);
     if (event.name === 'voice_started') entry.voiceStarted += 1;
     if (event.name === 'voice_failed') entry.voiceFailed += 1;
-    if (event.name === 'voice_saved') {
-      entry.voiceSaved += 1;
-      entry.recordedEntries += event.properties.entryCount ?? 0;
+    if (event.name === 'voice_saved') entry.voiceSaved += 1;
+    if (event.name === 'quick_capture_saved') {
+      entry.quickCaptureSaved += 1;
+      entry.quickCaptureEntriesRecorded += event.properties.entryCount ?? 0;
+    }
+    if (event.name === 'voice_saved' || event.name === 'manual_transaction_created' ||
+        event.name === 'quick_capture_saved') {
+      const count = event.name === 'manual_transaction_created' ? 1 : event.properties.entryCount ?? 0;
+      entry.recordedEntries += count;
+      if (activeHashesInPeriod.has(event.installationHash)) {
+        activeSavers.add(event.installationHash);
+        entriesByActiveUsers += count;
+      } else if (event.name === 'quick_capture_saved') {
+        quickCaptureWithoutOpen.add(event.installationHash);
+      }
     }
     daily.set(date, entry);
   }
 
-  const activeHashesInPeriod = new Set(
-    activeUserEvents.map((event) => event.installationHash),
-  );
+  const activatedUsers = activeSavers.size;
   const activeDayTotal = [...activeDatesByUser.entries()]
     .filter(([hash]) => activeHashesInPeriod.has(hash))
     .reduce((total, [, dates]) => total + dates.size, 0);
-  const totalEntriesCreated = voiceEntriesRecorded + manualTransactionsCreated;
+  const totalEntriesCreated =
+    voiceEntriesRecorded + manualTransactionsCreated + quickCaptureEntriesRecorded;
 
   return {
     totalEvents: events.length,
@@ -279,6 +309,7 @@ export function summarizeAnalytics(
     downloadToActiveRate: ratio(activeUsers, downloadVisitors),
     activeUsers,
     activatedUsers,
+    quickCaptureWithoutOpen: quickCaptureWithoutOpen.size,
     activationRate: ratio(activatedUsers, activeUsers),
     appOpens: activeUserEvents.length,
     appOpensPerActiveUser: ratio(activeUserEvents.length, activeUsers),
@@ -304,6 +335,8 @@ export function summarizeAnalytics(
     voiceLatencyP95Ms: percentile(voiceDurations, 0.95),
     manualEntryOpened: events.filter((event) => event.name === 'manual_entry_opened').length,
     manualTransactionsCreated,
+    quickCaptureSaved: quickCaptureSavedEvents.length,
+    quickCaptureEntriesRecorded,
     statsOpened: events.filter((event) => event.name === 'stats_opened').length,
     searchOpened: events.filter((event) => event.name === 'ledger_search_opened').length,
     searchApplied: events.filter((event) => event.name === 'ledger_search_applied').length,
@@ -314,13 +347,16 @@ export function summarizeAnalytics(
     ).length,
     categoriesOpened: events.filter((event) => event.name === 'categories_opened').length,
     totalEntriesCreated,
-    averageEntriesPerActiveUser: ratio(totalEntriesCreated, activeUsers),
+    averageEntriesPerActiveUser: ratio(entriesByActiveUsers, activeUsers),
     featureUsers: {
       voice: uniqueCount(voiceSavedEvents.map((event) => event.installationHash)),
       manual: uniqueCount(
         events
           .filter((event) => event.name === 'manual_transaction_created')
           .map((event) => event.installationHash),
+      ),
+      quickCapture: uniqueCount(
+        quickCaptureSavedEvents.map((event) => event.installationHash),
       ),
       stats: uniqueCount(
         events
@@ -357,6 +393,9 @@ export function summarizeAnalytics(
     failureReasons: [...failureReasons.entries()]
       .map(([reason, count]) => ({ reason, count }))
       .sort((left, right) => right.count - left.count),
+    failureCodes: [...failureCodes.entries()]
+      .map(([code, count]) => ({ code, count }))
+      .sort((left, right) => right.count - left.count),
     daily: [...daily.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([date, item]) => ({
@@ -368,6 +407,8 @@ export function summarizeAnalytics(
         voiceStarted: item.voiceStarted,
         voiceSaved: item.voiceSaved,
         voiceFailed: item.voiceFailed,
+        quickCaptureSaved: item.quickCaptureSaved,
+        quickCaptureEntriesRecorded: item.quickCaptureEntriesRecorded,
         recordedEntries: item.recordedEntries,
       })),
   };

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
-import { feedbackTypeSchema } from '@shengzhang/contracts';
+import { feedbackTypeSchema, voiceSaveErrorCodeSchema } from '@shengzhang/contracts';
 
 import {
   ANALYTICS_EVENT_NAMES,
@@ -19,6 +19,7 @@ const propertiesSchema = z
     durationMs: z.number().int().min(0).max(43_200_000).optional(),
     filterCount: z.number().int().min(0).max(7).optional(),
     feedbackType: feedbackTypeSchema.optional(),
+    errorCode: voiceSaveErrorCodeSchema.optional(),
     reason: z
       .enum([
         'cancelled',

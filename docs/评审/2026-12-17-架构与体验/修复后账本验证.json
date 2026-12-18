@@ -1,0 +1,147 @@
+{
+  "node": "v22.19.0",
+  "timezone": "Asia/Shanghai",
+  "dateProbe": {
+    "summary": {
+      "expenseMinor": 3700,
+      "incomeMinor": 0,
+      "balanceMinor": -3700,
+      "count": 3
+    },
+    "sortedChronologically": true,
+    "reviewDecember": 3700,
+    "reviewJanuary": 0
+  },
+  "timing": {
+    "10000": {
+      "legacy": {
+        "n": 21,
+        "p50": 0.645,
+        "p95": 0.661
+      },
+      "home": {
+        "n": 21,
+        "p50": 1.29,
+        "p95": 1.347
+      },
+      "午餐": {
+        "calls": 3,
+        "n": 21,
+        "p50": 1.801,
+        "p95": 1.883
+      },
+      "☕": {
+        "calls": 42,
+        "n": 21,
+        "p50": 10.703,
+        "p95": 11.025
+      },
+      "fullCount": {
+        "n": 21,
+        "p50": 14.68,
+        "p95": 14.886
+      },
+      "sqlCount": {
+        "n": 21,
+        "p50": 0.284,
+        "p95": 0.318
+      },
+      "jsonMiB": 4.68,
+      "categories": 75,
+      "restoreRunCalls": 233,
+      "roundTripMatches": true,
+      "validateAndFormat": {
+        "n": 7,
+        "p50": 19.056,
+        "p95": 19.323
+      }
+    },
+    "50000": {
+      "legacy": {
+        "n": 21,
+        "p50": 3.236,
+        "p95": 3.419
+      },
+      "home": {
+        "n": 21,
+        "p50": 4.078,
+        "p95": 4.393
+      },
+      "午餐": {
+        "calls": 3,
+        "n": 21,
+        "p50": 8.25,
+        "p95": 8.676
+      },
+      "☕": {
+        "calls": 198,
+        "n": 21,
+        "p50": 53.686,
+        "p95": 55.418
+      },
+      "fullCount": {
+        "n": 21,
+        "p50": 105.029,
+        "p95": 126.385
+      },
+      "sqlCount": {
+        "n": 21,
+        "p50": 1.486,
+        "p95": 1.598
+      },
+      "jsonMiB": 23.32,
+      "categories": 75,
+      "restoreRunCalls": 858,
+      "roundTripMatches": true,
+      "validateAndFormat": {
+        "n": 7,
+        "p50": 100.2,
+        "p95": 106.916
+      }
+    }
+  },
+  "deleted": {
+    "countedInBackup": 2,
+    "activeAfterRestore": 0,
+    "retainsTranscript": true,
+    "importKeys": 2,
+    "restoreRunCalls": 79,
+    "reimportStatus": "duplicate"
+  },
+  "restoreWindow": {
+    "shownCount": 0,
+    "prompt": "备份包含 3 笔可见账单、75 个分类，导出于 2026-12-17 12:00。账单日期为 2026-12-01 至 2026-12-31（北京时间）。\n\n本机现有 0 笔可见账单、75 个分类。恢复会替换本机账本、分类和历史记录，无法撤销。",
+    "after": 1,
+    "newRecordKept": true
+  },
+  "voiceDates": [
+    "2026-12-16T04:00:00.000Z",
+    "2026-12-01T04:00:00.000Z"
+  ],
+  "renamedFallback": "expense-other",
+  "voiceBatch": {
+    "countAfter": 5,
+    "repeatRejected": true,
+    "countAfterRepeat": 5,
+    "countAfterUndo": 3
+  },
+  "archivedEdit": "saved",
+  "contrast": {
+    "inkTertiary": [
+      5.61,
+      5.9
+    ],
+    "inkSecondary": [
+      6.66,
+      7.01
+    ],
+    "income": [
+      5.63,
+      5.92
+    ],
+    "blushDeep": [
+      5.03,
+      5.29
+    ]
+  }
+}

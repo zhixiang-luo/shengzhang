@@ -31,6 +31,9 @@ export function BottomDock({
   const [cancelArmed, setCancelArmed] = useState(false);
   const [manualArmed, setManualArmed] = useState(false);
   const modeRef = useRef<VoiceGestureMode>('idle');
+  useEffect(() => {
+    if (voiceActive) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  }, [voiceActive]);
   const callbacksRef = useRef({
     onVoiceStart,
     onVoiceModeChange,
@@ -56,7 +59,6 @@ export function BottomDock({
           setCancelArmed(false);
           setManualArmed(false);
           callbacksRef.current.onVoiceModeChange('idle');
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           callbacksRef.current.onVoiceStart();
         },
         onPanResponderMove: (_, gesture) => {

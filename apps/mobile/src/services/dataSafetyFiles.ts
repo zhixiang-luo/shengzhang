@@ -17,10 +17,15 @@ export async function pickBackupFile(): Promise<PickedBackupFile | null> {
   const asset = result.assets[0];
   if (!asset) throw new Error('没有选择备份文件');
   const file = new File(asset.uri);
-  return {
-    name: asset.name,
-    text: await file.text(),
-  };
+  try {
+    return { name: asset.name, text: await file.text() };
+  } finally {
+    // Only the picker-generated copy is disposable. Never delete the source URI.
+    try {
+      const pickerCache = new File(Paths.cache, 'DocumentPicker', file.name);
+      if (pickerCache.uri === file.uri && file.exists) file.delete();
+    } catch { /* The OS can reclaim its cache. */ }
+  }
 }
 
 export async function shareTextFile(options: {
@@ -35,8 +40,8 @@ export async function shareTextFile(options: {
   const file = new File(Paths.cache, options.fileName);
   if (file.exists) file.delete();
   file.create({ intermediates: true, overwrite: true });
-  await file.write(options.content);
   try {
+    await file.write(options.content);
     await Sharing.shareAsync(file.uri, {
       dialogTitle: options.dialogTitle,
       mimeType: options.mimeType,

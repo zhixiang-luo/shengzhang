@@ -73,7 +73,7 @@ const environmentSchema = z.object({
   APP_UPDATE_ANDROID_LATEST_VERSION: z
     .string()
     .regex(/^\d+\.\d+\.\d+$/)
-    .default('0.2.1'),
+    .default('0.3.3'),
   APP_UPDATE_ANDROID_MINIMUM_VERSION: z
     .string()
     .regex(/^\d+\.\d+\.\d+$/)
@@ -81,7 +81,7 @@ const environmentSchema = z.object({
   APP_UPDATE_ANDROID_DOWNLOAD_URL: z
     .url()
     .default(
-      'https://download.bigai.xin/releases/shengzhang-0.2.1-preview.apk?download=latest&version=0.2.1',
+      'https://download.bigai.xin/releases/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3',
     ),
   APP_UPDATE_ANDROID_RELEASE_NOTES: appUpdateReleaseNotesSchema,
   APP_UPDATE_IOS_LATEST_VERSION: z

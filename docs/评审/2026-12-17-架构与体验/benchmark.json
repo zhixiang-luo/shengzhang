@@ -1,0 +1,320 @@
+{
+  "node": "v22.19.0",
+  "timezone": "Asia/Shanghai",
+  "dateProbe": {
+    "summary": {
+      "expenseMinor": 3700,
+      "incomeMinor": 0,
+      "balanceMinor": -3700,
+      "count": 3
+    },
+    "sortedChronologically": false,
+    "reviewDecember": 1400,
+    "reviewJanuary": "账单日期不在回顾月份内"
+  },
+  "timing": {
+    "10000": {
+      "legacy": {
+        "n": 21,
+        "p50": 0.621,
+        "p95": 0.672
+      },
+      "home": {
+        "n": 21,
+        "p50": 1.255,
+        "p95": 2.497
+      },
+      "午餐": {
+        "calls": 2,
+        "n": 21,
+        "p50": 1.081,
+        "p95": 1.158
+      },
+      "☕": {
+        "calls": 41,
+        "n": 21,
+        "p50": 9.556,
+        "p95": 9.774
+      },
+      "fullCount": {
+        "n": 21,
+        "p50": 14.049,
+        "p95": 14.662
+      },
+      "sqlCount": {
+        "n": 21,
+        "p50": 0.276,
+        "p95": 0.302
+      },
+      "jsonMiB": 4.68,
+      "categories": 75,
+      "restoreRunCalls": 10076,
+      "validateAndFormat": {
+        "n": 7,
+        "p50": 18.268,
+        "p95": 19.077
+      }
+    },
+    "50000": {
+      "legacy": {
+        "n": 21,
+        "p50": 3.042,
+        "p95": 3.131
+      },
+      "home": {
+        "n": 21,
+        "p50": 3.651,
+        "p95": 3.745
+      },
+      "午餐": {
+        "calls": 2,
+        "n": 21,
+        "p50": 4.776,
+        "p95": 5.226
+      },
+      "☕": {
+        "calls": 197,
+        "n": 21,
+        "p50": 48.547,
+        "p95": 49.548
+      },
+      "fullCount": {
+        "n": 21,
+        "p50": 98.705,
+        "p95": 106.192
+      },
+      "sqlCount": {
+        "n": 21,
+        "p50": 1.448,
+        "p95": 1.629
+      },
+      "jsonMiB": 23.32,
+      "categories": 75,
+      "restoreRunCalls": 50076,
+      "validateAndFormat": {
+        "n": 7,
+        "p50": 96.142,
+        "p95": 98.948
+      }
+    }
+  },
+  "deleted": {
+    "countedInBackup": 2,
+    "activeAfterRestore": 0,
+    "retainsTranscript": true,
+    "importKeys": 2,
+    "restoreRunCalls": 81,
+    "reimportStatus": "duplicate"
+  },
+  "restoreWindow": {
+    "shownCount": 0,
+    "actualCount": 1,
+    "prompt": "备份包含 3 笔账单、75 个分类，导出于 2026-12-17 12:00。\n\n本机还没有账单，可以直接恢复。",
+    "after": 3,
+    "newRecordKept": false
+  },
+  "voiceDates": [
+    "2026-12-16T04:00:00.000Z",
+    "2026-12-16T04:00:00.000Z"
+  ],
+  "renamedFallback": "没有找到可用分类，请先检查分类设置",
+  "voiceBatch": {
+    "countAfter": 5,
+    "repeatRejected": true,
+    "countAfterRepeat": 5,
+    "countAfterUndo": 3
+  },
+  "archivedEdit": "请选择有效的账单分类",
+  "contrast": {
+    "inkTertiary": [
+      2.59,
+      2.72
+    ],
+    "inkSecondary": [
+      4.9,
+      5.16
+    ],
+    "income": [
+      4.43,
+      4.67
+    ],
+    "blushDeep": [
+      5.03,
+      5.29
+    ]
+  },
+  "additionalTimings": [
+    {
+      "10000": {
+        "legacy": {
+          "n": 21,
+          "p50": 0.648,
+          "p95": 0.697
+        },
+        "home": {
+          "n": 21,
+          "p50": 1.35,
+          "p95": 2.487
+        },
+        "午餐": {
+          "calls": 2,
+          "n": 21,
+          "p50": 1.224,
+          "p95": 1.353
+        },
+        "☕": {
+          "calls": 41,
+          "n": 21,
+          "p50": 10.583,
+          "p95": 11.459
+        },
+        "fullCount": {
+          "n": 21,
+          "p50": 14.677,
+          "p95": 15.489
+        },
+        "sqlCount": {
+          "n": 21,
+          "p50": 0.296,
+          "p95": 0.35
+        },
+        "jsonMiB": 4.68,
+        "categories": 75,
+        "restoreRunCalls": 10076,
+        "validateAndFormat": {
+          "n": 7,
+          "p50": 17.769,
+          "p95": 18.833
+        }
+      },
+      "50000": {
+        "legacy": {
+          "n": 21,
+          "p50": 3.086,
+          "p95": 3.303
+        },
+        "home": {
+          "n": 21,
+          "p50": 3.735,
+          "p95": 3.9
+        },
+        "午餐": {
+          "calls": 2,
+          "n": 21,
+          "p50": 4.782,
+          "p95": 5.057
+        },
+        "☕": {
+          "calls": 197,
+          "n": 21,
+          "p50": 48.591,
+          "p95": 49.614
+        },
+        "fullCount": {
+          "n": 21,
+          "p50": 104.956,
+          "p95": 116.181
+        },
+        "sqlCount": {
+          "n": 21,
+          "p50": 1.558,
+          "p95": 1.746
+        },
+        "jsonMiB": 23.32,
+        "categories": 75,
+        "restoreRunCalls": 50076,
+        "validateAndFormat": {
+          "n": 7,
+          "p50": 98.703,
+          "p95": 100.663
+        }
+      }
+    },
+    {
+      "10000": {
+        "legacy": {
+          "n": 21,
+          "p50": 0.596,
+          "p95": 0.615
+        },
+        "home": {
+          "n": 21,
+          "p50": 1.228,
+          "p95": 1.326
+        },
+        "午餐": {
+          "calls": 2,
+          "n": 21,
+          "p50": 1.103,
+          "p95": 1.169
+        },
+        "☕": {
+          "calls": 41,
+          "n": 21,
+          "p50": 9.843,
+          "p95": 10.543
+        },
+        "fullCount": {
+          "n": 21,
+          "p50": 14.243,
+          "p95": 14.844
+        },
+        "sqlCount": {
+          "n": 21,
+          "p50": 0.268,
+          "p95": 0.312
+        },
+        "jsonMiB": 4.68,
+        "categories": 75,
+        "restoreRunCalls": 10076,
+        "validateAndFormat": {
+          "n": 7,
+          "p50": 17.985,
+          "p95": 21.133
+        }
+      },
+      "50000": {
+        "legacy": {
+          "n": 21,
+          "p50": 3.119,
+          "p95": 3.271
+        },
+        "home": {
+          "n": 21,
+          "p50": 3.674,
+          "p95": 3.874
+        },
+        "午餐": {
+          "calls": 2,
+          "n": 21,
+          "p50": 4.624,
+          "p95": 4.88
+        },
+        "☕": {
+          "calls": 197,
+          "n": 21,
+          "p50": 49.166,
+          "p95": 51.458
+        },
+        "fullCount": {
+          "n": 21,
+          "p50": 104.009,
+          "p95": 136.081
+        },
+        "sqlCount": {
+          "n": 21,
+          "p50": 1.483,
+          "p95": 1.604
+        },
+        "jsonMiB": 23.32,
+        "categories": 75,
+        "restoreRunCalls": 50076,
+        "validateAndFormat": {
+          "n": 7,
+          "p50": 97.353,
+          "p95": 110.201
+        }
+      }
+    }
+  ]
+}

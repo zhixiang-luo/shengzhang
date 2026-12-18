@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { attachSavedVoiceTransactionIds } from './voiceResultEditing';
+import { attachSavedVoiceTransactionIds, voiceDateLabels } from './voiceResultEditing';
+
+it('makes mixed days and prior years visible without cluttering same-day results', () => {
+  const today = new Date(2026, 0, 2, 12);
+  const current = { occurredAt: today.toISOString() };
+  expect(voiceDateLabels([current], today)).toEqual(['']);
+  expect(voiceDateLabels([current, { occurredAt: new Date(2026, 0, 1).toISOString() },
+    { occurredAt: new Date(2025, 11, 31).toISOString() }], today))
+    .toEqual(['今天', '1月1日', '2025年12月31日']);
+});
 
 const entries = [
   {

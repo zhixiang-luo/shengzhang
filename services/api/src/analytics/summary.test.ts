@@ -43,6 +43,50 @@ describe('summarizeAnalytics', () => {
     expect(summary.activationRate).toBe(1);
   });
 
+  it('keeps background saves outside the active cohort without dropping their entries', () => {
+    const time = '2026-10-21T02:00:00.000Z';
+    const events = [
+      event('app_opened', 'a', time),
+      event('app_opened', 'b', time),
+      event('app_opened', 'c', '2026-10-20T02:00:00.000Z'),
+      event('manual_transaction_created', 'a', time),
+      event('quick_capture_saved', 'c', time, { entryCount: 1 }),
+      event('quick_capture_saved', 'c', time, { entryCount: 1 }),
+    ];
+    const summary = summarizeAnalytics(events, { fromDate: '2026-10-21' });
+    expect(summary).toMatchObject({
+      activatedUsers: 1, activationRate: 0.5, quickCaptureWithoutOpen: 1,
+      averageEntriesPerActiveUser: 0.5, totalEntriesCreated: 3,
+    });
+    expect(summary.daily[0]?.recordedEntries).toBe(3);
+    expect(summarizeAnalytics(events.slice(-1))).toMatchObject({
+      activatedUsers: 0, activationRate: null, quickCaptureWithoutOpen: 1,
+    });
+  });
+
+  it('counts successful quick captures as activation and ledger entries', () => {
+    const summary = summarizeAnalytics([
+      event('app_opened', 'install-a', '2026-10-21T02:00:00.000Z'),
+      event('quick_capture_saved', 'install-a', '2026-10-21T02:01:00.000Z', {
+        entryCount: 1,
+      }),
+      event('quick_capture_saved', 'install-a', '2026-10-21T02:02:00.000Z', {
+        entryCount: 1,
+      }),
+    ]);
+
+    expect(summary.activatedUsers).toBe(1);
+    expect(summary.activationRate).toBe(1);
+    expect(summary.quickCaptureSaved).toBe(2);
+    expect(summary.quickCaptureEntriesRecorded).toBe(2);
+    expect(summary.totalEntriesCreated).toBe(2);
+    expect(summary.featureUsers.quickCapture).toBe(1);
+    expect(summary.daily[0]).toMatchObject({
+      quickCaptureSaved: 2,
+      quickCaptureEntriesRecorded: 2,
+    });
+  });
+
   it('reports activation, retention, feature adoption, platform and failures', () => {
     const summary = summarizeAnalytics([
       event('app_opened', 'install-a', '2026-10-01T01:00:00.000Z', {
@@ -64,6 +108,14 @@ describe('summarizeAnalytics', () => {
       event('voice_saved', 'install-a', '2026-10-02T01:01:02.000Z', { entryCount: 2 }),
       event('voice_failed', 'install-a', '2026-10-02T01:02:00.000Z', {
         reason: 'timeout',
+      }),
+      event('voice_failed', 'install-a', '2026-10-02T01:03:00.000Z', {
+        reason: 'save_failed',
+        errorCode: 'database_busy',
+      }),
+      event('voice_failed', 'install-b', '2026-10-02T01:04:00.000Z', {
+        reason: 'save_failed',
+        errorCode: 'database_busy',
       }),
       event('app_opened', 'install-b', '2026-10-01T02:00:00.000Z', {
         platform: 'ios',
@@ -89,7 +141,11 @@ describe('summarizeAnalytics', () => {
     });
     expect(summary.averageSessionSeconds).toBe(60);
     expect(summary.voiceLatencyP50Ms).toBe(1200);
-    expect(summary.failureReasons).toEqual([{ reason: 'timeout', count: 1 }]);
+    expect(summary.failureReasons).toEqual([
+      { reason: 'save_failed', count: 2 },
+      { reason: 'timeout', count: 1 },
+    ]);
+    expect(summary.failureCodes).toEqual([{ code: 'database_busy', count: 2 }]);
     expect(summary.featureUsers).toMatchObject({
       voice: 1,
       manual: 1,

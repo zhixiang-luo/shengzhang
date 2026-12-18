@@ -47,3 +47,6 @@ minimumReleaseAgeExclude:
   - expo-splash-screen@58.0.11
   - expo-status-bar@58.0.4
 verifyDepsBeforeRun: false
+# Keep Expo Router and the native workspace peer graph on the SDK React patch.
+overrides:
+  react-dom: "19.3.0"

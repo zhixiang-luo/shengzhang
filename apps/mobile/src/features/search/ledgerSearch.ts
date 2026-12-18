@@ -1,6 +1,6 @@
 import { parseYuanToCents } from '@shengzhang/domain';
 
-import { localDateKey } from '../../utils/date';
+import { localDateKey, startOfMonth } from '../../utils/date';
 
 export type SearchTransactionType = 'all' | 'expense' | 'income';
 export type LedgerSearchDateField = 'startDate' | 'endDate';
@@ -9,6 +9,7 @@ export interface LedgerSearchFilters {
   query: string;
   type: SearchTransactionType;
   categoryId: string | null;
+  onlyUnsubdivided: boolean;
   startDate: string | null;
   endDate: string | null;
   minAmountMinor: number | null;
@@ -19,6 +20,7 @@ export interface LedgerSearchDraft {
   query?: string;
   type?: SearchTransactionType;
   categoryId?: string | null;
+  onlyUnsubdivided?: boolean;
   startDate?: string | null;
   endDate?: string | null;
   minAmount?: string;
@@ -39,6 +41,15 @@ export interface SearchCategory {
   id: string;
   name: string;
   parentId: string | null;
+}
+
+export function statsCategorySearchParams(categoryId: string, categoryName: string, month: Date) {
+  return {
+    categoryId,
+    query: categoryName,
+    startDate: localDateKey(startOfMonth(month)),
+    endDate: localDateKey(new Date(month.getFullYear(), month.getMonth() + 1, 0)),
+  };
 }
 
 export function dateFromLocalDateKey(
@@ -119,10 +130,38 @@ export function normalizeLedgerSearchFilters(input: LedgerSearchDraft): LedgerSe
     query,
     type,
     categoryId: input.categoryId?.trim() || null,
+    onlyUnsubdivided: Boolean(input.categoryId && input.onlyUnsubdivided),
     startDate,
     endDate,
     minAmountMinor,
     maxAmountMinor,
+  };
+}
+
+export function ledgerKeywordMatcher(
+  query: string,
+  categoryById: ReadonlyMap<string, SearchCategory>,
+): (entry: Pick<SearchableLedgerEntry, 'note' | 'categoryId' | 'subcategoryId'>) => boolean {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return () => true;
+  if (!keyword.includes('\n')) {
+    const matchingCategories = new Set(
+      [...categoryById.values()]
+        .filter((category) => category.name.toLowerCase().includes(keyword))
+        .map((category) => category.id),
+    );
+    return (entry) => matchingCategories.has(entry.categoryId)
+      || (entry.subcategoryId !== null && matchingCategories.has(entry.subcategoryId))
+      || entry.note.toLowerCase().includes(keyword);
+  }
+  return (entry) => {
+    const category = categoryById.get(entry.categoryId);
+    const subcategory = entry.subcategoryId ? categoryById.get(entry.subcategoryId) : null;
+    const haystack = [entry.note, category?.name, subcategory?.name]
+      .filter(Boolean)
+      .join('\n')
+      .toLowerCase();
+    return haystack.includes(keyword);
   };
 }
 
@@ -132,18 +171,11 @@ export function matchesLedgerSearch(
   categoryById: ReadonlyMap<string, SearchCategory>,
   queryOverride?: string,
 ): boolean {
-  const query = (queryOverride ?? filters.query).trim().toLocaleLowerCase('zh-CN');
-  if (query) {
-    const category = categoryById.get(entry.categoryId);
-    const subcategory = entry.subcategoryId ? categoryById.get(entry.subcategoryId) : null;
-    const haystack = [entry.note, category?.name, subcategory?.name]
-      .filter(Boolean)
-      .join('\n')
-      .toLocaleLowerCase('zh-CN');
-    if (!haystack.includes(query)) return false;
-  }
+  if (!ledgerKeywordMatcher(queryOverride ?? filters.query, categoryById)(entry)) return false;
   if (filters.type !== 'all' && entry.type !== filters.type) return false;
-  if (filters.categoryId) {
+  if (filters.onlyUnsubdivided) {
+    if (entry.categoryId !== filters.categoryId || entry.subcategoryId !== null) return false;
+  } else if (filters.categoryId) {
     const selected = categoryById.get(filters.categoryId);
     const categoryMatches =
       selected?.parentId === null

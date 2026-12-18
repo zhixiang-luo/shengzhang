@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>声账 · 四个容易误解的瞬间</title>
+<style>
+:root{--bg:#faf7f0;--paper:#fffdf8;--ink:#292624;--muted:#675f57;--line:#ded6ca;--pink:#f7ddd8;--rose:#974c50;--green:#425e48;--sage:#e5ebe1;--book:"Songti SC","STSong","Noto Serif CJK SC",serif;--num:"Avenir Next",Avenir,"Helvetica Neue",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.66 "PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1016px,calc(100% - 72px));margin:0 auto}
+header,footer,.pair,.line,.brand,.measure{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header{border-bottom:1px solid var(--line);height:72px;font-size:14px}
+.brand{font-size:20px;letter-spacing:.09em;font-weight:700;gap:10px}
+svg{width:38px;color:var(--rose)}
+small,footer,.fine,.meta{color:var(--muted);font-size:14px}
+.meta{font-family:var(--num);letter-spacing:.07em}
+h1,h2,p{margin:0}
+h1{font:700 clamp(28px,4.8vw,50px)/1.25 var(--book);letter-spacing:.025em;margin:34px 0 10px}
+.intro{color:var(--muted);max-width:44em}
+nav{display:grid;grid-template-columns:repeat(4,1fr);margin-top:26px;border-bottom:1px solid var(--line)}
+button{cursor:pointer;color:inherit;font:inherit;background:none;border:none;text-align:left;padding:14px 0;position:relative}
+button:focus-visible{outline:solid 2px var(--green);outline-offset:-2px}
+button[aria-pressed=true]{font-weight:650;color:var(--rose)}
+button:after{content:"";position:absolute;bottom:-1px;left:0;height:3px;background:currentColor;width:0;transition:width .17s}
+button[aria-pressed=true]:after{width:100%}
+button:hover{color:var(--rose)}
+button i{font:italic 18px Georgia,serif;margin-right:9px}
+.lead{margin:28px 0 18px}
+h2{font:700 28px/1.45 var(--book)}
+.lead p{margin-top:6px;color:var(--muted)}
+.spread,.notes{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+article{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:24px 26px;box-shadow:0 5px 0 -1px #eee8de;display:flex;flex-direction:column}
+.label{font-size:13px;color:var(--rose);font-weight:650;letter-spacing:.08em;display:flex;align-items:center;gap:8px;margin-bottom:19px}
+.label:before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+.good .label,.in{color:var(--green)}
+strong{font-size:21px;line-height:1.4}
+.pair{align-items:flex-start;margin-bottom:14px}
+.pair>div:last-child{text-align:right}
+.line{border-top:1px solid #e8e0d6;padding:13px 0}
+.line:last-of-type{margin-bottom:8px}
+.money{white-space:nowrap;font:600 19px/1.3 var(--num)}
+.smallamt{font-size:16px}
+.mark{background:linear-gradient(transparent 57%,var(--pink) 57%);font-weight:650}
+.good .mark{background:linear-gradient(transparent 57%,#d5e2cf 57%)}
+.tip{background:#f7eee8;color:#764145;margin-top:auto;padding:11px 14px;border-radius:9px;font-size:14px}
+.good .tip{background:var(--sage);color:var(--green)}
+.notes{padding:24px 0 25px;font-size:15px}
+.notes b{display:block;margin-bottom:3px}
+.notes p{color:var(--muted)}
+footer{border-top:1px solid var(--line);padding:19px 0 30px;flex-wrap:wrap}
+.track{height:18px;background:#ece7de;border-radius:6px;margin:6px 0 0;position:relative}
+.track:after{position:absolute;height:30px;left:66.66%;top:-6px;border-left:1px dashed var(--ink);content:""}
+.fill{border-radius:6px;height:100%;background:#c97e78;transition:width .13s}
+.good .fill{background:#80967a}
+.measure{margin:2px 0 18px;font-size:13px;color:var(--muted)}
+#controls{padding:0 0 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#controls[hidden]{display:none}
+input{width:min(300px,90%);accent-color:var(--rose)}
+output{min-width:76px;color:var(--rose);font-weight:700}
+@media(max-width:760px){main{width:calc(100% - 36px)}header{height:60px}.brand{font-size:17px}.meta,small,footer,.fine{font-size:13px}nav{grid-template-columns:1fr 1fr;margin-top:16px}button{font-size:15px;padding:11px 0}.spread,.notes{grid-template-columns:1fr;gap:18px}h1{margin-top:24px}h2{font-size:23px}.lead{margin:20px 0 14px}article{padding:18px}.label{margin-bottom:14px}.money{font-size:17px}.smallamt{font-size:15px}.intro,.lead p{font-size:15px}strong{font-size:19px}footer{gap:4px}.measure{font-size:12px}}
+@media(prefers-reduced-motion:no-preference){.enter{animation:show .24s ease-out}@keyframes show{from{opacity:.35;transform:translateY(4px)}}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+<header><div class="brand"><svg viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="4" aria-hidden="true"><path d="M4 14v4m8-10v16M20 4v24m8-17v10m8-14v18m8-11v4"/></svg>声账</div><div class="meta">体验评审　/　2026.12.17</div></header>
+<h1>四个容易误解的瞬间</h1>
+<p class="intro">选择一个场景，对照用户眼前的信息和账本里实际发生的事。</p>
+<nav aria-label="场景"></nav>
+<section class="lead"><h2 id="story"></h2><p id="context"></p></section>
+<div hidden id="controls"><label for="delay">服务准备耗时</label><input id="delay" type="range" min="0" max="1200" step="50" value="1200"><output for="delay" id="ms"></output></div>
+<section aria-live="polite" aria-atomic="true" id="panels"></section>
+<footer><span>当前行为按代码和合成样本简化示意，未经真机截图验证。</span><span>建议方案尚未实施，页面不会录音或读写账本。</span></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const title = (a,b,c,d) => '<div class="pair"><div><strong>'+a+'</strong><div class="fine">'+b+'</div></div><div><div class="fine">'+c+'</div><div class="money">'+d+'</div></div></div>';
+const row = (a,b,c) => '<div class="line"><div><b>'+a+'</b><div class="fine">'+b+'</div></div><div class="money '+(c.startsWith('+')?'in':'')+'">'+c+'</div></div>';
+const note = (a,b) => '<div><b>'+a+'</b><p>'+b+'</p></div>';
+const mark = v => '<span class="mark">'+v+'</span>';
+const board = (ok,body,caption) => '<article class="'+(ok?'good':'before')+'"><div class="label">'+(ok?'建议方案':'当前行为')+'</div>'+body+'<div class="tip">'+caption+'</div></article>';
+const examples = [
+{label:'一口气记两天',heading:'“昨天午餐二十，十二月一号打车十元。”',
+context:'今天是 12 月 17 日。假设模型给对了两个日期，网关随后用整句话里的“昨天”修正了两笔。',
+render:ok=> board(ok,title('已记好 2 笔','点一笔可修改，8 秒内可整批撤销','合计','−¥30.00')+
+row('午餐',(ok?'12 月 16 日 · ':'')+'餐饮','−¥20.00')+row('打车',(ok?mark('12 月 1 日')+' · ':'')+'交通','−¥10.00'),
+ok?'两笔保留各自日期。需要修改时直接点对应的一行。':'两笔实际都归在 12 月 16 日，结果里看不出第二笔日期错了。'),
+lesson:'优先修正日期，再把日期露出来',detail:'多笔混合日期保留逐笔结果。只有能明确判断共用日期时，才整批修正。',
+check:'重开后按日期查账，12 月 1 日查到 10 元，16 日查到 20 元。两天合计 30 元。'},
+{label:'弱网下说短句',heading:'“咖啡十五。”说了 800 毫秒就松手。',context:'拖动下方滑块，观察连接等待占用了多少说话时间。假设已授权，忽略设备启动开销，虚线标出松手时刻。',
+render:ok=> {
+ const ms=Number($('delay').value), n=ok?800:Math.max(0,800-ms);
+ return board(ok,title(ok?'先录音，再补发':'连上后才开始录音',ok?'未发出的声音仅短暂放在内存中':'录音下限为 300 毫秒','可采集时长',n+' ms')+
+ '<div class="track"><div class="fill" style="margin-left:'+(ok?0:Math.min(ms,800)/12)+'%;width:'+n/12+'%"></div></div><div class="measure"><span>按住</span><span>松手 800 ms</span><span>1,200 ms</span></div>',
+ ok?'按住就开始采集。连接超时给出手动入口，取消立即清空。':n===0?'这次没录到声音。界面提示“这次没有听清”“再按住说一句。”':n<300?'录到的部分不足 300 毫秒，用户需要重说。':n<800?'时长足够提交，但开头的 '+ms+' 毫秒已经错过。':'理想条件下可以采集整句。');
+},lesson:'让震动和真实采集同步',detail:'按下表示触摸，麦克风就绪才提示“正在听”。色条是可录时间的简化推算，识别质量仍需真机验证。',
+check:'1,200 毫秒是离线模拟实测点。真机还要测初次授权、耳机、上滑取消、超时以及网络切换。'},
+{label:'同天有进有出',heading:'收到 100 元，又花了 25 元。',context:'收入和支出都记对了。用户先看语音结果，再回到当天的账单列表。',
+render:ok=>board(ok,title('已记好 2 笔','语音结果',ok?'净变化':'合计','+¥75.00')+
+ '<div class="line"><b>12 月 17 日</b><div class="money smallamt">'+(ok?mark('收 100　支 25'):mark('−¥25.00'))+'</div></div>'+
+ row('收到报销','收入','+¥100.00')+row('午餐','餐饮','−¥25.00'),
+ ok?'日标题同时列出收支，净变化也有清晰的名称。':'语音结果显示净额。当天只要有支出，日标题就只显示支出。'),
+ lesson:'让每个金额说清自己的含义',detail:'只发生一种收支时可以精简。两者都有时同时展示，收支相抵显示 ¥0.00。',
+ check:'用同日收支相等、只有收入、只有支出三个样本，逐项核对结果、日标题和月汇总。'},
+{label:'换机前做备份',heading:'点了导出，又在系统分享面板里取消。',context:'设备上有 128 笔可见账单。假设这次未保存文件，分享接口正常返回。',
+render:ok=>board(ok,title('数据安全','本机账单 128 笔',ok?'最近验证':'最近导出',ok?'尚未验证':'12 月 17 日')+
+ '<div class="line"><div><b>'+mark(ok?'还不能确认文件已保存':'备份已生成')+'</b><p class="fine">'+(ok?'请到文件夹里找到 JSON，选择它做一次校验。校验不会覆盖账本。':'请把 JSON 文件保存到云盘或电脑。这个文件可以完整恢复账本。')+'</p></div></div>',
+ ok?'只有重新选中并通过校验，才显示验证时间与可恢复笔数。':'分享面板已经关闭，页面会更新时间。此时用户可能没有可用副本。'),
+ lesson:'换机前先让用户验证文件',detail:'系统分享结束只表示操作返回。可先改提示，再提供单独的“验证备份”入口，不触发恢复。',
+ check:'取消分享不更新验证时间。选到损坏的文件不改账。验证旧备份时显示导出后新增的账单。'}
+];
+function render(i,animate){
+ const d=examples[i];
+ document.querySelectorAll('nav button').forEach((b,k)=>b.setAttribute('aria-pressed',k===i?'true':'false'));
+ $('story').textContent=d.heading;$('context').textContent=d.context;
+ $('controls').hidden=i!==1;$('ms').textContent=$('delay').value+' ms';
+ $('panels').innerHTML='<div class="spread '+(animate?'enter':'')+'">'+d.render(false)+d.render(true)+'</div><div class="notes">'+note(d.lesson,d.detail)+note('怎么验收',d.check)+'</div>';
+}
+examples.forEach((d,i)=>{const b=document.createElement('button');b.innerHTML='<i>0'+(i+1)+'</i>'+d.label;b.onclick=()=>render(i,true);document.querySelector('nav').append(b)});
+$('delay').oninput=()=>render(1,false);render(0,false);
+</script>
+</html>

@@ -8,10 +8,8 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { listCategories, type CategoryRow } from '../../db/categoryRepository';
 import { withFreshDatabase } from '../../db/freshDatabase';
 import { useDatabaseRefresh } from '../../db/useDatabaseRefresh';
-import {
-  listTransactionsBetween,
-  type TransactionRow,
-} from '../../db/transactionRepository';
+import { readLedgerSnapshot, readLegacyLedgerDates, readTransactionsBetween } from '../../db/ledgerReadRepository';
+import type { TransactionRow } from '../../db/transactionRepository';
 import {
   localDateKey,
   monthRange,
@@ -61,21 +59,18 @@ export function useMonthlyReview(monthKey: string) {
 
   const load = useCallback(() => {
     const request = ++requestRef.current;
-    void withFreshDatabase((fresh) => {
+    void withFreshDatabase((fresh) => readLedgerSnapshot(fresh.$client, async () => {
       const range = monthRange(month);
       const previousRange = monthRange(shiftMonth(month, -1));
+      const dates = await readLegacyLedgerDates(fresh.$client);
       return {
-        transactions: listTransactionsBetween(fresh, range.startIso, range.endIso),
-        previousTransactions: listTransactionsBetween(
-          fresh,
-          previousRange.startIso,
-          previousRange.endIso,
-        ),
+        transactions: await readTransactionsBetween(fresh.$client, range, dates),
+        previousTransactions: await readTransactionsBetween(fresh.$client, previousRange, dates),
         categories: listCategories(fresh, true),
       };
-    })
+    }))
       .then((snapshot) => {
-        if (request !== requestRef.current) return;
+        if (!snapshot || request !== requestRef.current) return;
         setTransactions(snapshot.transactions);
         setPreviousTransactions(snapshot.previousTransactions);
         setCategories(snapshot.categories);

@@ -3,18 +3,17 @@ import type { IncomingMessage, Server } from 'node:http';
 
 import type { FastifyBaseLogger } from 'fastify';
 import WebSocket, { WebSocketServer } from 'ws';
+import { z } from 'zod';
 
 import { resolveClientIp } from './security/client-ip.js';
 import type { VoiceAccessGuard } from './security/rate-limit.js';
 import type { VoiceQuota } from './security/voice-quota.js';
-import {
-  isSilentVoiceStop,
-  resolveVolcanoCloseAction,
-} from './voiceStreamState.js';
+import { isFinalRecognitionPacket } from './voiceStreamState.js';
 
 const VOLCANO_WS_URL = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
 const AUDIO_CHUNK_BYTES = 6400;
-const FINALIZE_DELAY_MS = 1500;
+const CONNECT_TIMEOUT_MS = 6000;
+const asrResponse = z.object({ result: z.object({ text: z.string().optional() }).optional() });
 const FINAL_TIMEOUT_MS = 3000;
 
 type StreamOptions = {
@@ -52,14 +51,23 @@ function parseFrame(buffer: Buffer) {
   const headerSize = (buffer.readUInt8(0) & 0x0f) * 4;
   const messageType = buffer.readUInt8(1) >> 4;
   const flags = buffer.readUInt8(1) & 0x0f;
+  if (headerSize < 4 || headerSize > buffer.length) return null;
+  // A provider error has a code before its size, unlike recognition frames.
+  if (messageType === 0x0f) return { messageType, final: false, payload: Buffer.alloc(0) };
   let offset = headerSize;
-  if (flags & 0x01) offset += 4;
+  let sequence: number | null = null;
+  if (flags & 0x01) {
+    if (offset + 4 > buffer.length) return null;
+    sequence = buffer.readInt32BE(offset);
+    offset += 4;
+  }
   if (offset + 4 > buffer.length) return null;
   const payloadSize = buffer.readUInt32BE(offset);
   offset += 4;
   if (offset + payloadSize > buffer.length) return null;
   return {
     messageType,
+    final: isFinalRecognitionPacket(flags, sequence),
     payload: buffer.subarray(offset, offset + payloadSize),
   };
 }
@@ -73,9 +81,8 @@ class VolcanoVoiceSession {
   private finished = false;
   private latestText = '';
   private receivedAudioBytes = 0;
-  private finalizeTimer: ReturnType<typeof setTimeout> | null = null;
   private finalTimeout: ReturnType<typeof setTimeout> | null = null;
-  private readonly maxSessionTimer: ReturnType<typeof setTimeout>;
+  private maxSessionTimer: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly client: WebSocket,
@@ -90,43 +97,23 @@ class VolcanoVoiceSession {
       },
     });
     this.maxSessionTimer = setTimeout(
-      () => this.abort('VOICE_STREAM_TOO_LONG', '单次语音时间过长，请缩短后重试。'),
-      options.maxStreamMs,
+      () => this.abort('VOLCANO_CONNECT_TIMEOUT', '语音连接超时，请重试。'),
+      CONNECT_TIMEOUT_MS,
     );
     this.maxSessionTimer.unref();
     this.upstream.on('open', () => this.handleUpstreamOpen(installationId));
     this.upstream.on('message', (data) => this.handleUpstreamMessage(Buffer.from(data as Buffer)));
-    this.upstream.on('error', (error) => {
-      if (isSilentVoiceStop({ stopping: this.stopping, text: this.latestText })) {
-        this.finish();
-        return;
-      }
-      this.send({ type: 'error', code: 'VOLCANO_CONNECTION_FAILED', message: error.message });
-      this.close();
+    this.upstream.on('error', () => {
+      this.abort('VOLCANO_CONNECTION_FAILED', '语音连接中断，请重试。');
     });
     this.upstream.on('close', () => {
-      const action = resolveVolcanoCloseAction({
-        finished: this.finished,
-        stopping: this.stopping,
-      });
-      if (action === 'finish') {
-        this.finish();
-        return;
-      }
-      if (action === 'error') {
-        this.send({
-          type: 'error',
-          code: 'VOLCANO_CLOSED',
-          message: '火山语音连接意外断开，请重试。',
-        });
-      }
-      this.closeClient();
+      if (!this.finished) this.abort('VOLCANO_CLOSED', '语音连接中断，请重试。');
     });
   }
 
   private handleUpstreamOpen(installationId: string) {
-    this.ready = true;
-    this.upstream.send(
+    if (this.finished) return;
+    const sent = this.sendUpstream(
       buildFrame(
         0x01,
         0x00,
@@ -151,11 +138,20 @@ class VolcanoVoiceSession {
         ),
       ),
     );
+    if (!sent) return;
+    clearTimeout(this.maxSessionTimer);
+    this.maxSessionTimer = setTimeout(
+      () => this.abort('VOICE_STREAM_TOO_LONG', '单次语音时间过长，请缩短后重试。'),
+      this.options.maxStreamMs,
+    );
+    this.maxSessionTimer.unref();
+    this.ready = true;
     this.send({ type: 'ready' });
     for (const chunk of this.audioQueue.splice(0)) this.appendAudio(chunk);
   }
 
   pushAudio(chunk: Buffer) {
+    if (this.stopping || this.finished) return;
     this.receivedAudioBytes += chunk.byteLength;
     if (this.receivedAudioBytes > this.options.maxStreamBytes) {
       this.abort('VOICE_AUDIO_TOO_LARGE', '单次语音时间过长，请缩短后重试。');
@@ -174,88 +170,90 @@ class VolcanoVoiceSession {
     while (this.audioBuffer.length >= AUDIO_CHUNK_BYTES) {
       const packet = this.audioBuffer.subarray(0, AUDIO_CHUNK_BYTES);
       this.audioBuffer = this.audioBuffer.subarray(AUDIO_CHUNK_BYTES);
-      this.upstream.send(buildFrame(0x02, 0x00, packet));
+      if (!this.sendUpstream(buildFrame(0x02, 0x00, packet))) return;
     }
+  }
+
+  private sendUpstream(frame: Buffer): boolean {
+    if (this.finished) return false;
+    if (this.upstream.readyState === WebSocket.OPEN) {
+      try {
+        this.upstream.send(frame);
+        return true;
+      } catch {
+        // A transport failure can race the OPEN check.
+      }
+    }
+    this.abort('VOLCANO_CONNECTION_FAILED', '语音连接中断，请重试。');
+    return false;
   }
 
   stop() {
     if (this.stopping || this.finished) return;
+    if (!this.ready) {
+      this.abort('VOICE_NOT_READY', '语音还没连上，请重试。');
+      return;
+    }
     this.stopping = true;
     const finalPayload = Buffer.concat([
       this.audioBuffer,
       Buffer.alloc(AUDIO_CHUNK_BYTES),
     ]);
     this.audioBuffer = Buffer.alloc(0);
-    this.upstream.send(buildFrame(0x02, 0x02, finalPayload));
-    this.finalTimeout = setTimeout(() => this.finish(), FINAL_TIMEOUT_MS);
+    if (!this.sendUpstream(buildFrame(0x02, 0x02, finalPayload))) return;
+    clearTimeout(this.maxSessionTimer);
+    this.finalTimeout = setTimeout(
+      () => this.abort('VOLCANO_FINAL_TIMEOUT', '语音识别超时，请重试。'),
+      FINAL_TIMEOUT_MS,
+    );
   }
 
   private handleUpstreamMessage(buffer: Buffer) {
+    if (this.finished) return;
     const frame = parseFrame(buffer);
     if (!frame) return;
     if (frame.messageType === 0x0f) {
-      if (isSilentVoiceStop({ stopping: this.stopping, text: this.latestText })) {
-        this.finish();
-        return;
-      }
-      let message = '火山语音识别失败。';
-      try {
-        const detail = JSON.parse(frame.payload.toString()) as {
-          message?: string;
-          error?: string;
-        };
-        message = detail.message ?? detail.error ?? message;
-      } catch {
-        // Keep the default user-facing message.
-      }
-      this.send({ type: 'error', code: 'VOLCANO_ASR_ERROR', message });
-      this.close();
+      this.abort('VOLCANO_ASR_ERROR', '语音识别失败，请重试。');
       return;
     }
     if (frame.messageType !== 0x09) return;
     try {
-      const payload = JSON.parse(frame.payload.toString()) as {
-        result?: { text?: string; utterances?: Array<{ definite?: boolean }> };
-      };
-      const text = payload.result?.text?.trim() ?? '';
-      if (text && text !== this.latestText) {
+      const payload = asrResponse.parse(JSON.parse(frame.payload.toString()));
+      const text = payload.result?.text?.trim();
+      if (frame.final) {
+        if (!this.stopping || text === undefined || (!text && this.latestText)) {
+          this.abort('VOLCANO_INCOMPLETE', '语音结果不完整，请重试。');
+          return;
+        }
+        this.send({ type: 'final', text });
+        this.close();
+      } else if (text && text !== this.latestText) {
         this.latestText = text;
         this.send({ type: 'partial', text });
       }
-      if (this.stopping) {
-        if (this.finalizeTimer) clearTimeout(this.finalizeTimer);
-        const definite = payload.result?.utterances?.some((utterance) => utterance.definite);
-        if (definite) {
-          this.finish();
-        } else {
-          this.finalizeTimer = setTimeout(() => this.finish(), FINALIZE_DELAY_MS);
-        }
-      }
     } catch {
-      // Ignore malformed upstream packets; the final timeout still closes cleanly.
+      this.abort('VOLCANO_INVALID_RESPONSE', '语音结果不完整，请重试。');
     }
-  }
-
-  private finish() {
-    if (this.finished) return;
-    this.finished = true;
-    clearTimeout(this.maxSessionTimer);
-    if (this.finalizeTimer) clearTimeout(this.finalizeTimer);
-    if (this.finalTimeout) clearTimeout(this.finalTimeout);
-    this.send({ type: 'final', text: this.latestText });
-    this.close();
   }
 
   private send(message: ClientMessage) {
     if (this.client.readyState === WebSocket.OPEN) {
-      this.client.send(JSON.stringify(message));
+      try {
+        this.client.send(JSON.stringify(message));
+      } catch {
+        this.close();
+      }
     }
   }
 
-  private close() {
+  // A disconnected client has abandoned the recording. Never flush its audio.
+  close() {
+    if (this.finished) return;
     this.finished = true;
+    this.audioQueue.length = 0;
+    this.audioBuffer = Buffer.alloc(0);
+    this.latestText = '';
     clearTimeout(this.maxSessionTimer);
-    if (this.finalizeTimer) clearTimeout(this.finalizeTimer);
     if (this.finalTimeout) clearTimeout(this.finalTimeout);
     if (
       this.upstream.readyState === WebSocket.OPEN ||
@@ -350,10 +348,10 @@ export function attachVoiceStreamServer(server: Server, options: StreamOptions) 
         // Ignore malformed client control messages.
       }
     });
-    client.on('close', () => session.stop());
-    client.on('error', (error) => {
-      options.logger.error({ err: error }, 'Voice WebSocket client failed');
-      session.stop();
+    client.on('close', () => session.close());
+    client.on('error', () => {
+      session.close();
+      options.logger.error('Voice WebSocket client failed');
     });
   });
 

@@ -6,10 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDatabase } from '../db/DatabaseProvider';
 import { createVoiceBatch, softDeleteVoiceBatch } from '../db/transactionRepository';
+import { normalizedVoiceSaveError } from '../db/voiceSaveError';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { useVoiceResultStore } from '../stores/voiceResultStore';
 import {
   attachSavedVoiceTransactionIds,
+  voiceDateLabels,
   type SavedVoiceEntry,
 } from '../features/voice/voiceResultEditing';
 import { colors, spacing, typography } from '../theme/tokens';
@@ -25,7 +27,7 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
   const clear = useVoiceResultStore((state) => state.clear);
   const savingRef = useRef(false);
   const autoSavedRequestRef = useRef<string | null>(null);
-  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [openedRequest, setOpenedRequest] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('saving');
   const [error, setError] = useState<string | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
@@ -43,9 +45,13 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
       setSavedEntries(attachSavedVoiceTransactionIds(result.entries, transactionIds));
       didSave = true;
     } catch (caught) {
+      const saveError = normalizedVoiceSaveError(caught);
       setSaveState('failed');
-      setError(caught instanceof Error ? caught.message : '记账失败，请重试。');
-      trackAnalyticsEvent('voice_failed', { reason: 'save_failed' });
+      setError(saveError.message);
+      trackAnalyticsEvent('voice_failed', {
+        reason: 'save_failed',
+        errorCode: saveError.code,
+      });
     } finally {
       savingRef.current = false;
     }
@@ -58,38 +64,36 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
     } catch {
       // The batch is already committed; the next focus event will reload the ledger.
     }
-    if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
-    autoCloseTimerRef.current = setTimeout(() => setSheetVisible(false), 8_000);
   }, [db, onSaved, result]);
 
   const requestId = result?.requestId ?? null;
 
   useEffect(() => {
+    if (!requestId) return;
+    const frame = requestAnimationFrame(() => setSheetVisible(true));
+    return () => cancelAnimationFrame(frame);
+  }, [requestId]);
+
+  useEffect(() => {
     if (!requestId) {
-      if (autoCloseTimerRef.current) {
-        clearTimeout(autoCloseTimerRef.current);
-        autoCloseTimerRef.current = null;
-      }
+      autoSavedRequestRef.current = null;
       return;
     }
     if (autoSavedRequestRef.current === requestId) return;
-    const frame = requestAnimationFrame(() => setSheetVisible(true));
-    if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
     autoSavedRequestRef.current = requestId;
     saveBatch();
-    return () => cancelAnimationFrame(frame);
   }, [requestId, saveBatch]);
 
-  useEffect(
-    () => () => {
-      if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    if (!sheetVisible || !requestId || openedRequest !== requestId || saveState !== 'saved' || error) return;
+    const timer = setTimeout(() => setSheetVisible(false), 8_000);
+    return () => clearTimeout(timer);
+  }, [sheetVisible, requestId, openedRequest, saveState, error]);
 
   if (!result) return null;
 
   const summary = summarizeAmounts(result.entries);
+  const dates = voiceDateLabels(result.entries);
   const totalMinor = summary.balanceMinor;
   const isSaving = saveState === 'saving';
   const isSaved = saveState === 'saved';
@@ -112,6 +116,7 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
 
   const handleClosed = () => {
     const editId = pendingEditId;
+    setOpenedRequest(null);
     setPendingEditId(null);
     setSavedEntries([]);
     clear();
@@ -125,6 +130,7 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
   return (
     <AnimatedSheetModal
       closeAccessibilityLabel="关闭语音结果"
+      onOpened={() => setOpenedRequest(requestId)}
       onClosed={handleClosed}
       onRequestClose={close}
       sheetStyle={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}
@@ -140,9 +146,9 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
               <Text style={styles.subtitle}>“{result.transcript}”</Text>
             </View>
             <View style={styles.totalWrap}>
-              <Text style={styles.totalLabel}>合计</Text>
+              <Text style={styles.totalLabel}>{summary.incomeMinor && summary.expenseMinor ? '净变化' : '合计'}</Text>
               <Text style={styles.total}>
-                {totalMinor <= 0 ? '−' : '+'}¥{formatCents(Math.abs(totalMinor))}
+                {totalMinor < 0 ? '−' : totalMinor > 0 ? '+' : ''}¥{formatCents(Math.abs(totalMinor))}
               </Text>
             </View>
           </View>
@@ -169,6 +175,7 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
                       {entry.note || entry.subcategoryName || entry.categoryName}
                     </Text>
                     <Text style={styles.entryMeta}>
+                      {dates[index] ? dates[index] + ' · ' : ''}
                       {entry.subcategoryName
                         ? `${entry.categoryName} · ${entry.subcategoryName}`
                         : entry.categoryName}
@@ -197,12 +204,17 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
               <>
                 <Pressable
                   onPress={() => {
-                    softDeleteVoiceBatch(db, result.requestId);
+                    try {
+                      softDeleteVoiceBatch(db, result.requestId);
+                    } catch {
+                      setError('撤销失败，这几笔还在账本中，请再试一次。');
+                      return;
+                    }
                     trackAnalyticsEvent('voice_undone', { entryCount: result.entries.length });
-                    onSaved();
                     setPendingEditId(null);
                     setSavedEntries([]);
                     setSheetVisible(false);
+                    onSaved();
                   }}
                   style={styles.undoButton}
                 >

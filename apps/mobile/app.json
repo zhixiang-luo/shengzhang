@@ -3,7 +3,7 @@
     "name": "声账",
     "slug": "shengzhang",
     "scheme": "shengzhang",
-    "version": "0.3.3",
+    "version": "0.3.4",
     "runtimeVersion": {
       "policy": "appVersion"
     },

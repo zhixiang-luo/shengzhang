@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export const transactionTypeSchema = z.enum(['expense', 'income']);
 export const transactionSourceSchema = z.enum(['voice', 'manual', 'screen']);
+export const voiceSaveErrorCodeSchema = z.enum([
+  'invalid_entry',
+  'invalid_category',
+  'database_busy',
+  'database_constraint',
+  'database_storage',
+  'database_error',
+  'unknown',
+]);
 
 export const categoryPathSchema = z
   .tuple([z.string().min(1).max(12)])
@@ -14,6 +23,21 @@ export const voiceEntrySchema = z.object({
   occurredAt: z.iso.datetime({ offset: true }).optional(),
   note: z.string().max(40).optional(),
 });
+
+export const voiceCategorySchema = z.object({
+  name: z.string().min(1),
+  type: transactionTypeSchema,
+  children: z.array(z.string()),
+});
+
+export const voiceTranscriptRequestSchema = z.object({
+  installationId: z.string().min(1).max(200),
+  operationId: z.uuid().optional(),
+  transcript: z.string().trim().min(1).max(2000),
+  timezone: z.string().min(1).max(100).default('Asia/Shanghai'),
+  categories: z.array(voiceCategorySchema).max(80),
+});
+export type VoiceTranscriptRequest = z.infer<typeof voiceTranscriptRequestSchema>;
 
 export const voiceParseResponseSchema = z.object({
   requestId: z.uuid(),
@@ -68,6 +92,7 @@ export const feedbackSubmissionResponseSchema = z.object({
 export type FeedbackType = z.infer<typeof feedbackTypeSchema>;
 export type FeedbackSubmission = z.infer<typeof feedbackSubmissionSchema>;
 export type FeedbackSubmissionResponse = z.infer<typeof feedbackSubmissionResponseSchema>;
+export type VoiceSaveErrorCode = z.infer<typeof voiceSaveErrorCodeSchema>;
 
 export const backupMetadataSchema = z.object({
   id: z.uuid(),
@@ -123,3 +148,4 @@ export type AppUpdatePolicyConfig = z.infer<typeof appUpdatePolicyConfigSchema>;
 export type AppUpdatePolicyResponse = z.infer<typeof appUpdatePolicyResponseSchema>;
 
 export * from './screen-bill.ts';
+export * from './import-recognition.ts';

@@ -5,6 +5,7 @@ import {
   dateFromLocalDateKey,
   matchesLedgerSearch,
   normalizeLedgerSearchFilters,
+  statsCategorySearchParams,
   updateSearchDate,
 } from './ledgerSearch';
 
@@ -45,6 +46,45 @@ const entries = [
 ];
 
 describe('ledger search filters', () => {
+  it('opens exactly the expenses that make up the selected monthly subcategory total', () => {
+    const base = { ...entries[0]!, categoryId: 'shopping', subcategoryId: 'clothes' };
+    const rows = [
+      { ...base, localDate: '2024-02-01', amountMinor: 8000 },
+      { ...base, localDate: '2024-02-29', amountMinor: 20000 },
+      { ...base, localDate: '2024-03-01' },
+      { ...base, localDate: '2024-01-31' },
+      { ...base, localDate: '2024-02-15', subcategoryId: 'shoes', note: '服饰' },
+      { ...base, localDate: '2024-02-15', subcategoryId: null },
+      { ...base, localDate: '2024-02-15', subcategoryId: 'other-clothes' },
+    ];
+    const filters = normalizeLedgerSearchFilters({
+      ...statsCategorySearchParams('clothes', '服饰', new Date(2024, 1, 12)), type: 'expense',
+    });
+    expect(filters.query).toBe('服饰');
+    const categories = new Map([
+      ['clothes', { id: 'clothes', parentId: 'shopping', name: '服饰' }],
+      ['other-clothes', { id: 'other-clothes', parentId: 'gifts', name: '服饰' }],
+    ]);
+    const results = rows.filter((row) => matchesLedgerSearch(row, filters, categories));
+    expect(results).toEqual(rows.slice(0, 2));
+    expect(results.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(28000);
+  });
+
+  it('opens just the expenses in the selected monthly unassigned subtotal', () => {
+    const base = { ...entries[0]!, subcategoryId: null };
+    const rows = [base, { ...base, amountMinor: 900 }, entries[0]!,
+      { ...base, categoryId: 'other' }, { ...base, localDate: '2026-10-31' },
+      { ...base, type: 'income' as const }];
+    const filters = normalizeLedgerSearchFilters({
+      ...statsCategorySearchParams(base.categoryId, '', new Date(2026, 10, 2)),
+      type: 'expense', onlyUnsubdivided: true,
+    });
+    const found = rows.filter(row => matchesLedgerSearch(row, filters, categoryById));
+    expect(found).toEqual(rows.slice(0, 2));
+    expect(found.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(2700);
+    expect(matchesLedgerSearch(entries[0]!, { ...filters, onlyUnsubdivided: false }, categoryById)).toBe(true);
+  });
+
   it('normalizes text, type, category, date and yuan amount inputs', () => {
     expect(
       normalizeLedgerSearchFilters({
@@ -58,6 +98,7 @@ describe('ledger search filters', () => {
       }),
     ).toEqual({
       query: '包子',
+      onlyUnsubdivided: false,
       type: 'expense',
       categoryId: 'expense-food',
       startDate: '2026-11-01',
@@ -70,6 +111,7 @@ describe('ledger search filters', () => {
   it('accepts an empty filter set', () => {
     expect(normalizeLedgerSearchFilters({})).toEqual({
       query: '',
+      onlyUnsubdivided: false,
       type: 'all',
       categoryId: null,
       startDate: null,

@@ -1,0 +1,10 @@
+parser dates 2026-12-16T04:00:00.000Z,2026-12-01T04:00:00.000Z → 2026-12-16T04:00:00.000Z,2026-12-16T04:00:00.000Z
+normal phase:requesting → mic:start → phase:recording → voice_started → mic:stop → phase:processing → send:stop → phase:processing → parse → result:ready → voice_completed → phase:idle
+cancel phase:requesting → mic:start → phase:recording → voice_started → mic:stop → phase:idle → voice_cancelled:cancelled
+at limit, finger in cancel zone phase:requesting → mic:start → phase:recording → voice_started → mic:stop → phase:processing → send:stop → phase:processing → parse → result:ready → voice_completed → phase:idle
+stream error phase:requesting → mic:start → phase:recording → voice_started → mic:stop → phase:processing → send:stop → phase:idle → voice_cancelled:empty
+release 800 ms, ready 1200 ms phase:requesting → voice_failed:too_short → phase:error
+early close WebSocket is not open: readyState 0 (CONNECTING)
+failed then retry 503 429 VOICE_RATE_LIMITED
+one shared IP, successful pairs 15 pair 16 first decision IP_MINUTE_LIMIT
+opens, savers, rate 1 2 2

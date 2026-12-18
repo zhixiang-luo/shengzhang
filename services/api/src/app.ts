@@ -13,6 +13,7 @@ import { screenBillRoutes } from './routes/screen-bill.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { appUpdateRoutes } from './routes/app-update.js';
 import { feedbackRoutes } from './routes/feedback.js';
+import { importRecognitionRoutes } from './routes/import-recognition.js';
 import { healthRoutes } from './routes/health.js';
 import { voiceRoutes } from './routes/voice.js';
 import {
@@ -73,6 +74,13 @@ export function buildApp(
   });
 
   app.register(healthRoutes);
+  app.register(importRecognitionRoutes, {
+    credentials: environment.DEEPSEEK_API_KEY ? {
+      apiKey: environment.DEEPSEEK_API_KEY,
+      baseUrl: environment.DEEPSEEK_BASE_URL,
+      model: environment.DEEPSEEK_MODEL,
+    } : null,
+  });
   app.register(screenBillRoutes, {
     provider: environment.SCREEN_VISION_ENABLED && screenVision.apiKey
       ? new OpenAiScreenVisionProvider({

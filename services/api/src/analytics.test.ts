@@ -84,4 +84,64 @@ describe('analytics API', () => {
     });
     await app.close();
   });
+
+  it('accepts stable voice save error codes without raw error text', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'shengzhang-analytics-api-'));
+    directories.push(directory);
+    process.env.ANALYTICS_DATA_DIR = directory;
+    process.env.ANALYTICS_HASH_SALT = 'test-only-analytics-salt';
+    const app = buildApp();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/analytics/events',
+      payload: {
+        anonymousId: 'anonymous-installation-id',
+        events: [
+          {
+            name: 'voice_failed',
+            occurredAt: new Date().toISOString(),
+            properties: {
+              platform: 'android',
+              appVersion: '0.3.3',
+              reason: 'save_failed',
+              errorCode: 'database_busy',
+            },
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(202);
+    const events = await readAnalyticsEvents(directory);
+    expect(events[0]?.properties).toEqual({
+      platform: 'android',
+      appVersion: '0.3.3',
+      reason: 'save_failed',
+      errorCode: 'database_busy',
+    });
+    expect(JSON.stringify(events)).not.toContain('database is locked');
+
+    const invalidResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/analytics/events',
+      payload: {
+        anonymousId: 'anonymous-installation-id',
+        events: [
+          {
+            name: 'voice_failed',
+            occurredAt: new Date().toISOString(),
+            properties: {
+              platform: 'android',
+              appVersion: '0.3.3',
+              reason: 'save_failed',
+              errorCode: 'database is locked',
+            },
+          },
+        ],
+      },
+    });
+    expect(invalidResponse.statusCode).toBe(400);
+    await app.close();
+  });
 });

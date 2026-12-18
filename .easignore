@@ -42,5 +42,7 @@ android/.gradle/
 apps/mobile/android/
 apps/mobile/ios/
 .kotlin/
-apps/mobile/build-*.apk
-apps/mobile/build-*.aab
+*.apk
+*.aab
+/测试包/
+/运营/

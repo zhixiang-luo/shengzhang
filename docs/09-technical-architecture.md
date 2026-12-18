@@ -154,9 +154,13 @@ SQLite 是账单、分类、设置和备份状态的唯一持久事实来源。Z
   -> 后台触发过期备份重试
 ```
 
-启动不得等待网络。令牌刷新失败时进入游客视图，本机账本继续可读。
+启动不得等待网络。仅首次展示完整品牌动画，回访时确认引导标记和本机内容就绪即可隐藏启动页。令牌刷新失败时进入游客视图，本机账本继续可读。
 
 ### 5.3 本地数据表
+
+数据库保持 v3。新写入、编辑、导入与校验后的恢复统一将 `occurred_at` 转为 UTC 毫秒 ISO。已有偏移时间由 `ledgerReadRepository` 转成相同时刻再划分本地日期。账本、统计、搜索、导入比对与月度回顾共用范围规则。排序和游标使用同一个时间键，不批量重写旧账。
+
+数据安全页聚焦仅读取计数和分享标记。恢复与清空在同一专用连接上核对 `data_version` 和 `total_changes()`，确认时不持锁，`BEGIN IMMEDIATE` 成功后再核对一次。预览过期、写入失败或恢复中取消均不提交。详见[恢复规则](./31-local-data-portability.md)。
 
 字段名和类型是实现基线。迁移只能向前追加。
 
@@ -247,41 +251,40 @@ schema_migrations
 - 最大支出日并列时取最近日期；
 - 较上月变化，上月为 0 时显示“上月无记录”，不显示无限百分比。
 
-聚合逻辑放在 `packages/domain`，SQL 只负责取数，便于固定时区和空数据测试。
+账本和统计通过 `ledgerReadRepository.ts` 异步查询 SQLite。首页使用 `SectionList` 按日分组并按笔虚拟化，每批 60 笔。SQLite 计算整月金额、整日小计和分类汇总，统计页另查上月汇总。点击每日柱状图后读取当天前 5 笔，完整明细复用带日期筛选的搜索列表。独立的月度回顾使用 `packages/domain` 的聚合规则。
 
 ### 5.5.1 本地账单搜索
 
 账单搜索保持“页面编排、Feature 规则、Repository 取数”的分层：
 
-- `listAllTransactions(db)` 只读取未删除账单，按 `occurredAt`、`createdAt` 倒序；
+- `searchTransactionPage` 只读取未删除账单，按 `occurredAt`、`createdAt`、`id` 倒序续读；
 - `listCategories(db, true)` 提供历史分类显示和筛选目录；
-- `apps/mobile/src/features/search/ledgerSearch.ts` 负责输入规范化、整数分比较和 AND 匹配；
+- `apps/mobile/src/features/search/ledgerSearch.ts` 负责输入规范化、整数分和 Unicode 关键词匹配；
 - `apps/mobile/src/app/search.tsx` 只负责条件面板、结果列表和导航；
 - 页面点击结果后进入既有 `/entry?id=<transactionId>`，不建立第二套编辑逻辑。
 
-金额范围在领域边界使用 `parseYuanToCents`，不会把浮点元值带入比较。日期使用设备的本地日期键与账单元数据中的本地日期视角一致。首版在设备内存中过滤，不新增 SQLite 索引或服务端接口；5000 笔账单性能需在真机验证后再决定是否增加缓存或全文索引。
+金额范围使用 `parseYuanToCents` 转为整数分。日期按设备自然日换算 UTC 边界，旧备份中的非标准时间戳按原字符串解析。查询复用 SQLite v3 索引和串行短连接。多条读取语句由 `PRAGMA data_version` 检查读期间是否有其他连接提交，发生更新时重读相同条件。
 
 ### 5.6 语音交互
 
 移动端状态机：
 
 ```text
-idle -> requesting_permission -> recording -> uploading_partial? -> uploading -> parsing
-                                      └-> cancelled
-parsing -> saving -> success -> undo_window
-        ├-> needs_amount -> editing -> saving
-        └-> failed -> retry/uploading | manual
+idle -> requesting -> recording -> processing -> saving -> saved -> undo / close
+                         |              |          |
+                         |              |          +-> failed -> retry same batch
+                         |              +-> needs_amount / retry / manual / cancel
+                         +-> cancel / manual
 ```
 
 - 按下立即开始，松手停止；上滑 36pt 进入取消态，向下回到 16pt 内恢复；右滑 48pt 进入手动记账态。
 - 录音期间用 `expo-audio` 的 `useAudioStream` 获取 PCM，通过 `/v1/voice/stream` WebSocket 持续发送给自有网关；网关连接火山双向流式 ASR，并把 `ready/partial/final/error` 事件回传客户端。
 - 松手后发送 `{"type":"stop"}`，等待火山最终负包返回，再把 cumulative transcript 提交到 `/v1/voice/parse-transcript` 做结构化。
-- 松手时实时文字为空则直接视为取消，不调用任何识别或结构化接口。
-- 录音不足 300ms 提示“再按住说一句”，不发起请求。
-- 最长 30 秒，客户端停止并提交。
-- 上传成功后立即删除临时音频文件。
+- 麦克风和连接并行。连接前内存上限 192,000 字节，最长 6 秒。录音不足 300 毫秒不解析。达到 30 秒读取最后手势，只有正常区提交，退出和断线不发尾包。
+- 网关分开计算连接、录音及等待尾包的时限。分句确定仅作临时字幕。收到停止指令和有效的完整结果包才发最终文字，等尾包超时统一失败。客户端取消后忽略晚到的结果。
+- 每次录音生成一次操作标识，服务端的同次重试只保存短期指纹及批次标识，不缓存识别正文。具体计数见[接口契约](./11-api-contract.md)。
 - 解析结果先通过 Zod 校验，再按分类名称解析为稳定 ID。
-- 分类无法匹配时落到“其他”，但在结果卡提示可修改。
+- 分类无法匹配时优先用对应收支的稳定“其他”ID，失效时仅尝试可用的同名根分类。
 - 金额缺失时不写任何账单，进入修正面板。
 - 完整结果默认在单个事务中自动写入 SQLite，再展示“已记好”结果卡。
 - “撤销”在 8 秒窗口内按 `voiceRequestId` 整批软删除；关闭结果卡后仍可从账本编辑或删除。

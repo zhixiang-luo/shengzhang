@@ -3,6 +3,22 @@ import type { ResolvedVoiceDraftEntry } from '@shengzhang/domain';
 
 import type { CategoryRow } from '../../db/categoryRepository';
 
+// Only use the full transcript for a single entry, where the named category
+// can be tied to that entry without guessing which purchase it describes.
+function spokenChild(transcript: string, root: CategoryRow, categories: CategoryRow[]) {
+  if (/别|不要|不记|不是|只记|只归|不分|改成|改为|改记/.test(transcript)) return null;
+  const clauses = transcript.replace(/\s+/g, '').split(/[，,。；;！!？?]/);
+  const targets = clauses.map(clause => clause.replace(/^(?:记到|记在|归到|归入|分类为|分类是)/, ''));
+  const amount = /^(?:花了?|用了?|支出)?[0-9零〇一二两三四五六七八九十百千万点.]+(?:元钱?|块钱?)?$/;
+  const candidates = categories.filter(category => {
+    if (category.parentId !== root.id || category.isArchived) return false;
+    const names = [category.name, `${root.name}的${category.name}`];
+    return targets.some(target => names.some(name =>
+      target === name || (target.startsWith(name) && amount.test(target.slice(name.length)))));
+  });
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
 export function resolveVoiceDraftEntries(
   response: VoiceParseResponse,
   categories: CategoryRow[],
@@ -10,7 +26,7 @@ export function resolveVoiceDraftEntries(
   return response.entries.map((entry) => {
     const type = entry.type ?? 'expense';
     const path = entry.categoryPath;
-    const rootName = path?.[0] ?? '其他';
+    const rootName = path?.[0];
     const root =
       categories.find(
         (category) =>
@@ -18,6 +34,10 @@ export function resolveVoiceDraftEntries(
           category.parentId === null &&
           category.name === rootName &&
           !category.isArchived,
+      ) ??
+      categories.find(
+        (category) => category.id === `${type}-other` && category.type === type &&
+          category.parentId === null && !category.isArchived,
       ) ??
       categories.find(
         (category) =>
@@ -37,17 +57,20 @@ export function resolveVoiceDraftEntries(
             !category.isArchived,
         )
       : null;
+    const resolvedChild = child ?? (response.entries.length === 1 && root.name === path?.[0]
+      ? spokenChild(response.transcript, root, categories)
+      : null);
 
     return {
       type,
       // A missing amount stays null: it is never guessed, the user fills it in.
       amountMinor: entry.amountMinor && entry.amountMinor > 0 ? entry.amountMinor : null,
       categoryId: root.id,
-      subcategoryId: child?.id ?? null,
+      subcategoryId: resolvedChild?.id ?? null,
       occurredAt: entry.occurredAt ?? new Date().toISOString(),
       note: entry.note ?? '',
       categoryName: root.name,
-      subcategoryName: child?.name ?? null,
+      subcategoryName: resolvedChild?.name ?? null,
     };
   });
 }

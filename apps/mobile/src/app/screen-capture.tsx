@@ -21,6 +21,7 @@ import { useDatabase } from '../db/DatabaseProvider';
 import { createScreenTransaction } from '../db/transactionRepository';
 import { mergeScreenBillDraft, type ScreenBillDraft, type ScreenBillEdits } from '../features/screenCapture/screenBillDraft';
 import { useScreenCapture } from '../features/screenCapture/useScreenCapture';
+import { trackAnalyticsEvent } from '../services/analytics';
 import { setScreenCloudConsent } from '../services/screenBillApi';
 import { colors, radii, spacing } from '../theme/tokens';
 
@@ -139,6 +140,7 @@ export default function ScreenCaptureScreen() {
         occurredAt: draft.occurredAt, note: draft.note,
       });
       savedRef.current = true;
+      if (!demo) trackAnalyticsEvent('quick_capture_saved', { entryCount: 1 });
       await capture.discard().catch(() => undefined);
       if (Platform.OS === 'android') ToastAndroid.show(demo ? '预览完成，不会入账' : '已记好这笔', ToastAndroid.SHORT);
       close();

@@ -17,6 +17,9 @@
 pnpm typecheck
 pnpm lint
 pnpm test
+pnpm --filter @shengzhang/api build
+node services/api/scripts/check-compiled.mjs
+python3 -B -m unittest discover -s deploy -p 'test_*.py'
 ```
 
 涉及移动端依赖：
@@ -119,6 +122,8 @@ node qa.mjs
 - 签名证书必须与已安装版本连续，覆盖安装后本地账本保留。
 
 ## 8. 发布门禁
+
+在固定的 Git 提交上执行 `bash deploy/build-android-candidate.sh HEAD`，只会构建独立包名的 arm64 内测 APK。发布分支和手动 CI 还会运行原生浮窗测试。构建输入、签名校验和旧版回退见 [0.3.4 发布记录](./发布/0.3.4.md)。同包名覆盖安装及线上语音识别须另外验收。
 
 - `typecheck`、`test`、Expo Doctor 全部通过。
 - iOS 与 Android production build 均可安装。

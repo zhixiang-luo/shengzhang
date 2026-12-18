@@ -8,7 +8,9 @@ node_modules/
 # Build output
 dist/
 build/
-apps/mobile/build-*.apk
+*.apk
+*.aab
+/测试包/
 .expo/
 .next/
 coverage/
@@ -44,4 +46,3 @@ prototype/.local/
 
 # Generated marketing exports
 design/exports/profile/
-deploy/site/downloads/*.apk

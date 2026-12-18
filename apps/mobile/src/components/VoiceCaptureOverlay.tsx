@@ -28,6 +28,18 @@ type VoiceCaptureOverlayProps = {
   onDismiss: () => void;
 };
 
+function RecordingHint({ cancel, manual }: { cancel: boolean; manual: boolean }) {
+  const [remaining, setRemaining] = useState<number | null>(null);
+  useEffect(() => {
+    const timers = [5, 4, 3, 2, 1].map(seconds =>
+      setTimeout(() => setRemaining(seconds), (30 - seconds) * 1000));
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  if (cancel) return '不会生成账单 · 下滑可继续说话';
+  if (manual) return '不会生成语音账单';
+  return remaining ? `还可说 ${remaining} 秒` : '松手后整理账本';
+}
+
 export function VoiceCaptureOverlay({
   phase,
   transcript,
@@ -134,7 +146,7 @@ export function VoiceCaptureOverlay({
       : phase === 'processing'
         ? '正在整理账单'
         : phase === 'error'
-          ? '这次没有听清'
+          ? recovery?.kind === 'manual' ? '今天的语音次数已用完' : '这次还没记上'
           : cancelArmed
             ? '松手取消'
             : manualArmed
@@ -198,7 +210,7 @@ export function VoiceCaptureOverlay({
             <Text style={[styles.transcript, !transcript && styles.placeholder]}>
               {transcript ||
                 (phase === 'processing'
-                  ? '完整录音已收到，正在生成账本草稿…'
+                  ? '正在等待识别结果…'
                   : '比如：“午饭二十五，打车十八”')}
             </Text>
             {phase === 'recording' && transcript ? (
@@ -233,13 +245,19 @@ export function VoiceCaptureOverlay({
               </View>
             </View>
             <Text style={[styles.releaseHint, cancelArmed && styles.cancelHint]}>
-              {cancelArmed
-                ? '不会生成账单 · 下滑可继续说话'
-                : manualArmed
-                  ? '不会生成语音账单'
-                  : '松手后整理账本'}
+              <RecordingHint cancel={cancelArmed} manual={manualArmed} />
             </Text>
           </>
+        ) : null}
+        {phase === 'processing' ? (
+          <View style={styles.recoveryActions}>
+            <Pressable onPress={onDismiss} style={styles.secondaryAction}>
+              <Text style={styles.secondaryActionText}>取消记账</Text>
+            </Pressable>
+            <Pressable onPress={onManualFallback} style={styles.secondaryAction}>
+              <Text style={styles.secondaryActionText}>手动记</Text>
+            </Pressable>
+          </View>
         ) : null}
         {phase === 'error' ? (
           <View style={styles.recoveryActions}>
@@ -249,11 +267,11 @@ export function VoiceCaptureOverlay({
             <Pressable onPress={onManualFallback} style={styles.secondaryAction}>
               <Text style={styles.secondaryActionText}>手动记</Text>
             </Pressable>
-            <Pressable onPress={onRetry} style={styles.primaryAction}>
+            {recovery?.kind !== 'manual' ? <Pressable onPress={onRetry} style={styles.primaryAction}>
               <Text style={styles.primaryActionText}>
                 {recovery?.kind === 'reparse' ? '重新整理' : '重新说'}
               </Text>
-            </Pressable>
+            </Pressable> : null}
           </View>
         ) : null}
       </View>

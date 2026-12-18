@@ -1,15 +1,17 @@
-import { formatCents, summarizeAmounts } from '@shengzhang/domain';
+import { formatCents } from '@shengzhang/domain';
 import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   RefreshControl,
-  ScrollView,
+  SectionList,
   StyleSheet,
   Text,
   View,
+  type SectionListRenderItem,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -18,6 +20,7 @@ import { BrandMark } from '../components/BrandMark';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { FirstRunGuide } from '../components/FirstRunGuide';
 import { Icon } from '../components/Icon';
+import { LedgerPageFooter } from '../components/LedgerPageFooter';
 import { UndoDeleteBanner } from '../components/UndoDeleteBanner';
 import { SwipeableDeleteRow } from '../components/SwipeableDeleteRow';
 import { MissingAmountSheet } from '../components/MissingAmountSheet';
@@ -25,9 +28,11 @@ import { QuickCaptureReminder } from '../components/QuickCaptureReminder';
 import { VoiceCaptureOverlay } from '../components/VoiceCaptureOverlay';
 import { VoiceResultSheet } from '../components/VoiceResultSheet';
 import { useDatabase } from '../db/DatabaseProvider';
+import type { CategoryRow } from '../db/categoryRepository';
 import {
-  countTransactions,
+  hasTransactions,
   softDeleteTransaction,
+  type TransactionRow,
 } from '../db/transactionRepository';
 import {
   ONBOARDING_VERSION,
@@ -35,44 +40,38 @@ import {
   hasSeenCurrentOnboarding,
   shouldShowFirstRunGuide,
 } from '../features/onboarding/onboardingState';
-import { useLedgerMonth } from '../features/ledger/useLedgerMonth';
-import type { LedgerEntryView } from '../features/ledger/useLedgerMonth';
+import { describeLedgerEntry, useLedgerMonth, type LedgerDaySection } from '../features/ledger/useLedgerMonth';
 import { useVoiceCapture } from '../features/voice/useVoiceCapture';
 import { buildManualEntryRecoveryParams } from '../features/voice/voiceRecovery';
 import { useUndoDeleteStore } from '../stores/undoStore';
 import { colors, radii, spacing, typography } from '../theme/tokens';
-import { formatDayHeading, formatMonth, formatTime } from '../utils/date';
+import { formatDayHeading, formatMonth, formatTime, localDateKey } from '../utils/date';
+
+const transactionKey = (transaction: TransactionRow) => transaction.id;
 
 export default function LedgerScreen() {
   const db = useDatabase();
   const voice = useVoiceCapture();
   const {
     month,
-    groups,
+    sections,
+    categoryMap,
     summary,
     loading,
+    refreshing,
+    loadingMore,
     error,
+    pageError,
     refresh,
+    loadMore,
     previousMonth,
     nextMonth,
   } = useLedgerMonth();
+  const viewMonth = localDateKey(month).slice(0, 7);
+  const currentMonth = viewMonth === localDateKey(new Date()).slice(0, 7);
+  const openManualEntry = () => router.push({ pathname: '/entry', params: { viewMonth } });
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState<boolean | null>(null);
-  const [transactionCount] = useState(() => countTransactions(db));
-  const [pullRefreshing, setPullRefreshing] = useState(false);
-  const pullRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const pullToRefresh = useCallback(() => {
-    setPullRefreshing(true);
-    refresh();
-    if (pullRefreshTimer.current) clearTimeout(pullRefreshTimer.current);
-    pullRefreshTimer.current = setTimeout(() => setPullRefreshing(false), 350);
-  }, [refresh]);
-
-  useEffect(() => () => {
-    if (pullRefreshTimer.current) clearTimeout(pullRefreshTimer.current);
-  }, []);
-
-  const openManualEntry = () => router.push('/entry');
+  const [hasEntries] = useState(() => hasTransactions(db));
 
   useEffect(() => {
     let mounted = true;
@@ -98,7 +97,7 @@ export default function LedgerScreen() {
   };
 
   const openManualRecovery = () => {
-    const params = buildManualEntryRecoveryParams(voice.transcript);
+    const params = { ...buildManualEntryRecoveryParams(voice.transcript), viewMonth };
     voice.dismissOverlay();
     requestAnimationFrame(() => {
       router.push({ pathname: '/entry', params });
@@ -107,17 +106,95 @@ export default function LedgerScreen() {
 
   const guideVisible =
     hasSeenOnboarding !== null &&
+    !error &&
     shouldShowFirstRunGuide({
       hasSeen: hasSeenOnboarding,
       loading,
-      transactionCount,
+      transactionCount: hasEntries ? 1 : 0,
     });
 
-  const deleteFromList = (transaction: LedgerEntryView) => {
+  const deleteFromList = useCallback((transaction: TransactionRow) => {
+    try {
+      softDeleteTransaction(db, transaction.id);
+    } catch {
+      Alert.alert('删除失败', '这笔账还在账本中，请稍后重试。');
+      return;
+    }
     useUndoDeleteStore.getState().setDeleted(transaction);
-    softDeleteTransaction(db, transaction.id);
     refresh();
-  };
+  }, [db, refresh]);
+
+  const renderTransaction = useCallback<SectionListRenderItem<TransactionRow, LedgerDaySection>>(
+    ({ item, index, section }) => (
+      <LedgerTransactionRow
+        transaction={item}
+        categories={categoryMap}
+        first={index === 0}
+        last={index === section.data.length - 1}
+        onDelete={deleteFromList}
+      />
+    ),
+    [categoryMap, deleteFromList],
+  );
+  const firstDay = sections[0]?.key;
+  const renderDay = useCallback(({ section }: { section: LedgerDaySection }) => (
+    <View style={[styles.dayHeading, section.key !== firstDay && styles.dayGroup]}>
+      <Text style={styles.dayTitle}>{formatDayHeading(section.occurredAt)}</Text>
+      <Text style={styles.dayTotal}>
+        {section.expenseMinor > 0 && section.incomeMinor > 0
+          ? `收 ${formatCents(section.incomeMinor)} · 支 ${formatCents(section.expenseMinor)}`
+          : section.expenseMinor > 0
+          ? `−¥${formatCents(section.expenseMinor)}`
+          : `+¥${formatCents(section.incomeMinor)}`}
+      </Text>
+    </View>
+  ), [firstDay]);
+
+  const listHeader = (
+    <>
+      <View style={styles.summary}>
+        <View pointerEvents="none" style={styles.summaryDecoration}>
+          <View style={styles.summaryOrbLarge} />
+          <View style={styles.summaryOrbSmall} />
+          <View style={styles.summaryOrbBottom} />
+          <View style={styles.summaryContour} />
+        </View>
+        <View style={styles.summaryContent}>
+          <Text style={styles.summaryLabel}>{currentMonth ? '本月' : formatMonth(month)}支出</Text>
+          <View style={styles.amountLine}>
+            <Text style={styles.currency}>¥</Text>
+            <Text style={styles.amount}>{summary ? formatCents(summary.expenseMinor) : '—'}</Text>
+          </View>
+          <View style={styles.summaryMeta}>
+            <Text style={styles.metaText}>收入 ¥{summary ? formatCents(summary.incomeMinor) : '—'}</Text>
+            <View style={styles.metaDot} />
+            <Text style={styles.metaText}>结余 ¥{summary ? formatCents(summary.balanceMinor) : '—'}</Text>
+          </View>
+        </View>
+      </View>
+
+      {!guideVisible ? <QuickCaptureReminder /> : null}
+
+      {error ? (
+        <View style={styles.errorCard}>
+          <Text style={styles.errorTitle}>账本没有读出来</Text>
+          <Pressable onPress={refresh} style={styles.retryButton}>
+            <Text style={styles.retryText}>重试</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {sections.length > 0 ? (
+        <View style={styles.dayHeading}>
+          <Text style={styles.dayTitle}>账单明细</Text>
+          <Pressable accessibilityRole="button" onPress={openManualEntry} style={styles.manualButton}>
+            <Icon name="plus" size={15} color={colors.blushDeep} />
+            <Text style={styles.manualButtonText}>手动记</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </>
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -152,131 +229,43 @@ export default function LedgerScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <SectionList<TransactionRow, LedgerDaySection>
+        key={month.getTime()}
         contentContainerStyle={styles.scrollContent}
         directionalLockEnabled
-        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={pullToRefresh} tintColor={colors.blushDeep} />}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.summary}>
-          <View pointerEvents="none" style={styles.summaryDecoration}>
-            <View style={styles.summaryOrbLarge} />
-            <View style={styles.summaryOrbSmall} />
-            <View style={styles.summaryOrbBottom} />
-            <View style={styles.summaryContour} />
-          </View>
-          <View style={styles.summaryContent}>
-            <Text style={styles.summaryLabel}>本月支出</Text>
-            <View style={styles.amountLine}>
-              <Text style={styles.currency}>¥</Text>
-              <Text style={styles.amount}>{formatCents(summary.expenseMinor)}</Text>
-            </View>
-            <View style={styles.summaryMeta}>
-              <Text style={styles.metaText}>收入 ¥{formatCents(summary.incomeMinor)}</Text>
-              <View style={styles.metaDot} />
-              <Text style={styles.metaText}>结余 ¥{formatCents(summary.balanceMinor)}</Text>
-            </View>
-          </View>
-        </View>
-
-        {!guideVisible ? <QuickCaptureReminder /> : null}
-
-        {error ? (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorTitle}>账本没有读出来</Text>
-            <Text style={styles.errorBody}>{error}</Text>
-            <Pressable onPress={refresh} style={styles.retryButton}>
-              <Text style={styles.retryText}>重试</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {loading && groups.length === 0 ? (
+        initialNumToRender={16}
+        maxToRenderPerBatch={12}
+        windowSize={9}
+        sections={sections}
+        keyExtractor={transactionKey}
+        renderItem={renderTransaction}
+        renderSectionHeader={renderDay}
+        stickySectionHeadersEnabled={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing && !loading} onRefresh={refresh} tintColor={colors.blushDeep} />
+        }
+        onEndReached={pageError ? undefined : loadMore}
+        onEndReachedThreshold={1}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={<LedgerPageFooter loading={loadingMore} failed={Boolean(pageError)} onRetry={loadMore} />}
+        ListEmptyComponent={loading ? (
           <View style={styles.loading}>
             <ActivityIndicator color={colors.blushDeep} />
             <Text style={styles.loadingText}>正在翻开账本</Text>
           </View>
-        ) : null}
-
-        {!loading && !error && groups.length === 0 ? (
+        ) : !error ? (
           <View style={styles.empty}>
             <BrandMark size={82} />
-            <Text style={styles.emptyTitle}>第一笔，说一句就好。</Text>
-            <Text style={styles.emptyBody}>还没有账单。可以直接加一笔，也可以从下方语音入口滑动进入手动记账。</Text>
+            <Text style={styles.emptyTitle}>{currentMonth ? '本月还没有账单' : formatMonth(month) + '暂无账单'}</Text>
+            <Text style={styles.emptyBody}>{currentMonth ? '按住记账说一句，或直接手动添加。' : '新账单默认记在今天。补记时请说出日期，或在手动记账里选择日期。'}</Text>
             <Pressable onPress={openManualEntry} style={styles.emptyButton}>
               <Icon name="plus" size={17} color={colors.surface} />
               <Text style={styles.emptyButtonText}>加一笔</Text>
             </Pressable>
           </View>
-        ) : null}
-
-        {groups.map((group) => {
-          const daySummary = summarizeAmounts(group.transactions);
-          return (
-            <View key={group.key} style={styles.dayGroup}>
-              <View style={styles.dayHeading}>
-                <Text style={styles.dayTitle}>{formatDayHeading(group.occurredAt)}</Text>
-                <Text style={styles.dayTotal}>
-                  {daySummary.expenseMinor > 0
-                    ? `−¥${formatCents(daySummary.expenseMinor)}`
-                    : `+¥${formatCents(daySummary.incomeMinor)}`}
-                </Text>
-              </View>
-              <View style={styles.transactionList}>
-                {group.transactions.map((transaction, index) => (
-                  <SwipeableDeleteRow
-                    key={transaction.id}
-                    onDelete={() => deleteFromList(transaction)}
-                  >
-                    <Pressable
-                      accessibilityActions={[{ name: 'delete', label: '删除账单' }]}
-                      accessibilityHint="向左滑动可以删除"
-                      accessibilityLabel={`编辑${transaction.note || transaction.categoryName}`}
-                      onAccessibilityAction={(event) => {
-                        if (event.nativeEvent.actionName === 'delete') deleteFromList(transaction);
-                      }}
-                      onPress={() => router.push({ pathname: '/entry', params: { id: transaction.id } })}
-                      style={({ pressed }) => [
-                        styles.transactionRow,
-                        index < group.transactions.length - 1 && styles.transactionDivider,
-                        pressed && styles.rowPressed,
-                      ]}
-                    >
-                      <View style={[styles.categoryMark, { backgroundColor: `${transaction.categoryColor}22` }]}>
-                        <CategoryIcon
-                          color={transaction.categoryColor}
-                          icon={transaction.categoryIcon}
-                          size={19}
-                          strokeWidth={1.7}
-                        />
-                      </View>
-                      <View style={styles.transactionCopy}>
-                        <Text numberOfLines={1} style={styles.transactionTitle}>
-                          {transaction.note || transaction.subcategoryName || transaction.categoryName}
-                        </Text>
-                        <Text style={styles.transactionMeta}>
-                          {transaction.subcategoryName
-                            ? `${transaction.categoryName} · ${transaction.subcategoryName}`
-                            : transaction.categoryName}{' '}
-                          · {formatTime(transaction.occurredAt)}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[
-                          styles.transactionAmount,
-                          transaction.type === 'income' && styles.incomeAmount,
-                        ]}
-                      >
-                        {transaction.type === 'income' ? '+' : '−'}¥{formatCents(transaction.amountMinor)}
-                      </Text>
-                    </Pressable>
-                  </SwipeableDeleteRow>
-                ))}
-              </View>
-            </View>
-          );
-        })}
-      </ScrollView>
+        ) : undefined}
+        showsVerticalScrollIndicator={false}
+      />
 
       <UndoDeleteBanner onRestored={refresh} />
       <BottomDock
@@ -285,7 +274,10 @@ export default function LedgerScreen() {
         onVoiceStart={() => void voice.startHold()}
         onVoiceModeChange={voice.setGestureMode}
         onVoiceEnd={voice.endHold}
-        onVoiceManual={openManualEntry}
+        onVoiceManual={() => {
+          voice.dismissOverlay();
+          openManualEntry();
+        }}
       />
       <VoiceCaptureOverlay
         phase={voice.phase}
@@ -313,6 +305,55 @@ export default function LedgerScreen() {
     </SafeAreaView>
   );
 }
+
+const LedgerTransactionRow = memo(function LedgerTransactionRow({
+  transaction,
+  categories,
+  first,
+  last,
+  onDelete,
+}: {
+  transaction: TransactionRow;
+  categories: ReadonlyMap<string, CategoryRow>;
+  first: boolean;
+  last: boolean;
+  onDelete: (transaction: TransactionRow) => void;
+}) {
+  const entry = describeLedgerEntry(transaction, categories);
+  const remove = () => onDelete(transaction);
+  return (
+    <View style={[styles.transactionCell, first && styles.firstTransaction, last && styles.lastTransaction]}>
+      <SwipeableDeleteRow onDelete={remove}>
+        <Pressable
+          accessibilityActions={[{ name: 'delete', label: '删除账单' }]}
+          accessibilityHint="向左滑动可以删除"
+          accessibilityLabel={`编辑${entry.note || entry.categoryName}`}
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === 'delete') remove();
+          }}
+          onPress={() => router.push({ pathname: '/entry', params: { id: entry.id } })}
+          style={({ pressed }) => [styles.transactionRow, !last && styles.transactionDivider, pressed && styles.rowPressed]}
+        >
+          <View style={[styles.categoryMark, { backgroundColor: `${entry.categoryColor}22` }]}>
+            <CategoryIcon color={entry.categoryColor} icon={entry.categoryIcon} size={19} strokeWidth={1.7} />
+          </View>
+          <View style={styles.transactionCopy}>
+            <Text numberOfLines={1} style={styles.transactionTitle}>
+              {entry.note || entry.subcategoryName || entry.categoryName}
+            </Text>
+            <Text style={styles.transactionMeta}>
+              {entry.subcategoryName ? `${entry.categoryName} · ${entry.subcategoryName}` : entry.categoryName}
+              {' · '}{formatTime(entry.occurredAt)}
+            </Text>
+          </View>
+          <Text style={[styles.transactionAmount, entry.type === 'income' && styles.incomeAmount]}>
+            {entry.type === 'income' ? '+' : '−'}¥{formatCents(entry.amountMinor)}
+          </Text>
+        </Pressable>
+      </SwipeableDeleteRow>
+    </View>
+  );
+});
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -495,17 +536,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-  errorBody: {
-    marginTop: 7,
-    color: colors.inkSecondary,
-    fontSize: 13,
-    lineHeight: 20,
-  },
   retryButton: {
     alignSelf: 'flex-start',
     marginTop: 13,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
     borderRadius: 999,
     backgroundColor: colors.blushSoft,
   },
@@ -553,10 +589,23 @@ const styles = StyleSheet.create({
   },
   dayHeading: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: spacing.sm,
     paddingHorizontal: 4,
+  },
+  manualButton: {
+    minHeight: 44,
+    paddingHorizontal: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  manualButtonText: {
+    color: colors.blushDeep,
+    fontSize: 13,
+    fontWeight: '600',
   },
   dayTitle: {
     color: colors.ink,
@@ -564,16 +613,26 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   dayTotal: {
-    color: colors.inkTertiary,
+    color: colors.inkSecondary,
     fontSize: 11,
     fontVariant: ['tabular-nums'],
   },
-  transactionList: {
+  transactionCell: {
     overflow: 'hidden',
-    borderWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     borderColor: colors.border,
-    borderRadius: radii.lg,
     backgroundColor: colors.surface,
+  },
+  firstTransaction: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: radii.lg,
+    borderTopRightRadius: radii.lg,
+  },
+  lastTransaction: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: radii.lg,
+    borderBottomRightRadius: radii.lg,
   },
   transactionRow: {
     minHeight: 70,

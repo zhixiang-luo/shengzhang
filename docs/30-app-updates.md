@@ -628,7 +628,7 @@ APP_UPDATE_ANDROID_RELEASE_NOTES='["微信、支付宝付款详情页可用快�
 | SHA-256 | `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b` |
 | 签名证书 SHA-256 | `d0249dc6bbe850212eccad3d16ef28eb9b245edcba1aba8bf9f572a767230955` |
 | Embedded update | `77cf919e-d0cf-4e46-805b-378b0b5dc3e3` |
-| 正式下载 | `https://bigai.xin/shengzhang/downloads/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3` |
+| 正式下载 | `https://download.bigai.xin/releases/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3` |
 | GitHub Release | `https://github.com/zhixiang-luo/shengzhang/releases/tag/v0.3.3` |
 
 服务端 `APP_UPDATE_ANDROID_LATEST_VERSION=0.3.3`，minimum 保持 `0.1.4`，`releaseNotes` 为 6 条，`requiresReinstall=true`。公网验收：
@@ -636,12 +636,91 @@ APP_UPDATE_ANDROID_RELEASE_NOTES='["微信、支付宝付款详情页可用快�
 - `0.2.1 → optional`；
 - `0.3.3 → none`；
 - `0.1.3 → required`；
-- 所有返回的 `downloadUrl` 均指向上述正式直连地址。
+- 所有返回的 `downloadUrl` 均指向上述 CDN 地址。
 
-GitHub `v0.3.3` Release 已发布并标记为 Latest，不是 Pre-release，附件名为 `shengzhang-0.3.3.apk`。GitHub API 返回 `size=155851496`、`digest=sha256:4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`，与本地正式包和官网直连包一致；Release 下载地址最终返回 `HTTP 200`、`content-length=155851496`。
+GitHub `v0.3.3` Release 已发布并标记为 Latest，不是 Pre-release，附件名为 `shengzhang-0.3.3.apk`。GitHub API 返回 `size=155851496`、`digest=sha256:4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`，与本地正式包和官网 CDN 包一致；Release 下载地址最终返回 `HTTP 200`、`content-length=155851496`。
 
 `SCREEN_VISION_DAILY_LIMIT=200` 与 `SCREEN_VISION_IP_MINUTE_LIMIT=60` 两行测试覆盖已从 `/opt/shengzhang/shared/.env` 删除，API 新进程环境已确认不再包含这两项，恢复默认 `20/天、10/分钟`。
 
 本轮没有发布 0.3.3 OTA。runtime `0.2.1` 的更新提示 OTA 已于此前发布（update group `6b933730-412d-4e9a-9c99-4760c3fdd30d`，Android update ID `01a1da1f-7c46-7747-af2a-267cd9768f54`），老用户会看到 0.3.3 的覆盖安装弹窗。
 
-`download.bigai.xin` 仍是 OSS + CDN 上的 0.2.1 旧包；本轮本机和服务器均没有 OSS 凭据，因此正式下载改用 `bigai.xin` 服务器直连。恢复 OSS 凭据后，把同一 APK 上传为 `releases/shengzhang-0.3.3-preview.apk`，再把官网和服务端 URL 切回 CDN。
+`0.3.3` APK 已上传到 OSS `shengzhang-releases/releases/shengzhang-0.3.3-preview.apk`。CDN 完整下载返回 `200`、155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`，与本地正式包一致；官网和服务端下载地址已切回 CDN。
+
+### 28.1 OSS 发行上传
+
+公开 APK 使用阿里云 OSS Bucket `shengzhang-releases` 的版本化对象，再由 `download.bigai.xin` CDN 分发。macOS 开发机已保存受限 RAM 用户 `shengzhang-release-uploader` 的 AccessKey：
+
+- Keychain 服务名：`sz-oss-release-upload-id`、`sz-oss-release-upload-secret`；
+- 策略仅允许 `oss:PutObject`、`oss:GetObject`、`oss:AbortMultipartUpload`、`oss:ListParts`；
+- 资源仅限 `acs:oss:*:*:shengzhang-releases/releases/*`；
+- 不授予 `DeleteObject`、Bucket 级列举、其他 Bucket 或 ECS/RAM/CDN 权限；
+- 密钥不写入仓库、`.env`、日志或构建产物。
+
+发布上传命令：
+
+```bash
+./deploy/upload-oss-release.sh apps/mobile/build-production-pig-round.apk 0.3.3
+```
+
+脚本验证 ZIP 完整性、签名块、正式包名、非调试标记、上传版本、签名证书和 production 通道后计算 SHA-256，上传到 `releases/shengzhang-<version>-preview.apk`，并用 ETag、OSS `HEAD` 和 CDN `HEAD` 校验。`--check-only` 只做本地检查；对象已存在时默认拒绝覆盖，确需覆盖同一版本路径才使用 `--force`，且需要另刷 CDN 缓存。新版本使用新对象路径时无需刷新缓存。
+
+OSS 必须使用三级域名 `shengzhang-releases.oss-cn-beijing.aliyuncs.com`；路径式 `oss-cn-beijing.aliyuncs.com/shengzhang-releases/...` 会被 OSS 以 `SecondLevelDomainForbidden` 拒绝。
+
+2026-11-15 已用该受限凭据覆盖上传 `0.3.3` 做真实验证：上传成功，ETag `CFE510593B7185D3C48CF0E84E1343EA` 与本地 MD5 一致，OSS/CDN 大小均为 155,851,496 字节，CDN 完整下载 SHA-256 仍为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。对不存在的 `releases/__permission_probe__.apk` 执行删除探针返回 `403 AccessDenied`，确认没有删除权限。
+
+若 Keychain 条目丢失，在 RAM 控制台为同一受限用户创建新 AccessKey，用 `security add-generic-password` 写入上述两个同名条目；不要回退到主账号 AccessKey，也不要把密钥写入仓库或 `.env`。
+
+## 29. Android `0.3.3` 快捷记账统计 OTA（2026-11-18）
+
+本次只新增快捷记账成功后的匿名统计，不修改原生代码、权限、包名、签名或启动图，因此不重新构建 APK，也不替换官网下载与 GitHub Release 附件。现有 `0.3.3` Android 安装通过 production OTA 获取 JS 更新；用户无需重新下载安装包，本地 SQLite 账本不受影响。
+
+| 项目 | 值 |
+| --- | --- |
+| App / Runtime Version | `0.3.3` |
+| Branch / Channel | `production` / `production` |
+| Platform | Android |
+| Update group ID | `4fda7904-b17d-47e0-9ece-2a685f8f7f51` |
+| Android update ID | `01a1ec79-798a-709b-b3e4-f8461bafbba2` |
+| Message | `统计：新增快捷记账成功埋点` |
+| API release | `/opt/shengzhang/releases/20261118-quick-capture-analytics` |
+| API 回滚目录 | `/opt/shengzhang/releases/20261114-update-policy` |
+
+客户端在原生无障碍浮层通过 `onScreenBillSaved` 成功保存后上报一次；图片分享走应用内确认页时，在 SQLite 写入成功后上报一次。事件名为 `quick_capture_saved`，只携带固定 `entryCount=1` 与通用平台、版本属性，不上报金额、商户、分类、备注、截图或识别正文。
+
+发布顺序为 API release 先行、Android production OTA 后发。隔离端口 smoke 验证新事件返回 `202`，日报能统计快捷保存、快捷条数和累计账单；发布后公网 `/health`、`0.3.3 → none` 更新策略和线上匿名日报均通过。EAS 记录本次 commit 为 `1b6d5a8*`；星号表示发布时工作树包含尚未提交的改动。
+
+## 30. Android `0.3.3` 大账本性能优化 OTA（2026-11-21）
+
+北京时间 14:54，Android `production` 渠道已发布「优化大账本切月、滚动与账单搜索」。首页首批读取 60 笔，整月和每日金额按完整账单汇总。搜索按条件分页并显示完整笔数。现有正式版联网打开后可下载更新，按提示重启生效。
+
+| 项目 | 发布记录 |
+| --- | --- |
+| Runtime / Branch | `0.3.3` / `production` |
+| EAS 更新组 | `0e35dda6-c766-422f-b004-1abd5e358e02` |
+| Android 更新 ID | `01a1fce2-b293-77f3-aca9-585243dd8858` |
+| 发布前正式渠道更新 ID | `01a1f315-610b-7963-93e3-b3eff34ff8d6` |
+| 发布源 | `1b6d5a8*` 工作树 |
+
+按正式客户端的渠道、Android 平台和 runtime 请求公网更新清单，返回的新更新 ID 与 EAS 发布结果一致。清单中的启动包 SHA-256 与本次本地导出的 Hermes 包一致。独立测试包 `com.shengzhang.ledger.importtest` 关闭了 OTA，仅通过测试 APK 更新。
+
+## 31. 语音保存失败诊断（2026-11-23）
+
+北京时间 12:01 切换 API，12:02 发布 Android production OTA。保存失败时客户端可上报固定错误码，日报聚合显示分布。旧客户端原有上报格式继续受支持。
+
+| 项目 | 发布记录 |
+| --- | --- |
+| API 发布目录 | `/opt/shengzhang/releases/20261123-voice-save-diagnostics` |
+| API 上一版 | `/opt/shengzhang/releases/20261119-category-details` |
+| Runtime / Branch | `0.3.3` / `production` |
+| EAS 更新组 | `296185ba-73bc-47c7-a7c3-a01be2fb6ef9` |
+| Android 更新 ID | `01a20691-a3e4-7037-b97c-cd9558618979` |
+| Android 上一组 | `0e35dda6-c766-422f-b004-1abd5e358e02` |
+| Hermes 包 SHA-256 | `98acc1e61e669e3c19291e82f27662c49bc17434f257f4ff97e24725559055ab` |
+
+API 在上一版生产产物副本上叠加本次诊断文件。隔离验证覆盖旧版无错误码、当前固定错误码和无效错误码，以及日报汇总。生产公网健康检查通过。正式 OTA 清单和使用客户端请求头下载的 Hermes 包均与发布产物一致。全仓 490 项测试通过。
+
+上线前 11 月 20、21、22 日的语音保存失败分别为 0、6、5 次。11 月 24–26 日的日报复查失败总数、有无诊断码及错误码分布。11 月 23 日是发布当日，全天数据包含发布前时段。真实用户设备采纳和实际失败原因待观察。
+
+## 32. 0.3.4 内测准备（2026-12-18）
+
+[本次发布记录](./发布/0.3.4.md)包含源码、安装包校验、兼容范围和回退步骤。公开版保持 0.3.3。API 未配置环境变量时，Android 推荐版本从旧的 0.2.1 校正为与下载链接一致的 0.3.3。候选版本号不触发正式更新提示。

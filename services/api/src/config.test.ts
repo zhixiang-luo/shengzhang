@@ -7,6 +7,15 @@ afterEach(() => {
 });
 
 describe('app update environment', () => {
+  it('keeps the fallback version and download target on the same public release', () => {
+    vi.stubEnv('APP_UPDATE_ANDROID_LATEST_VERSION', undefined);
+    vi.stubEnv('APP_UPDATE_ANDROID_DOWNLOAD_URL', undefined);
+    const env = loadEnvironment();
+    const url = new URL(env.APP_UPDATE_ANDROID_DOWNLOAD_URL);
+    expect(url.searchParams.get('version')).toBe(env.APP_UPDATE_ANDROID_LATEST_VERSION);
+    expect(url.pathname).toBe(`/releases/shengzhang-${env.APP_UPDATE_ANDROID_LATEST_VERSION}-preview.apk`);
+  });
+
   it('parses release notes from a JSON string array', () => {
     vi.stubEnv(
       'APP_UPDATE_ANDROID_RELEASE_NOTES',

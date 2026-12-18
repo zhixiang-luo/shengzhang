@@ -7,6 +7,25 @@ const parser = new DeepSeekStructuredParser('test-key', 'https://api.deepseek.co
 describe('DeepSeekStructuredParser', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['昨天午餐二十，十二月一号打车十元', [16, 1], [16, 1]],
+    ['昨天午餐二十，今天打车十元', [16, 17], [16, 17]],
+    ['昨天午餐二十，打车十元', [16, null], [16, 17]],
+    ['午餐二十，打车十元，都记在昨天', [null, null], [16, 16]],
+  ] as const)('keeps each spoken date scoped to its entry: %s', async (transcript, dates, expected) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'));
+    const entries = dates.map(day => ({
+      amountMinor: 1000, occurredAt: day ? new Date(Date.UTC(2026, 11, day, 4)).toISOString() : null,
+    }));
+    vi.stubGlobal('fetch', async () => Response.json({
+      choices: [{ message: { content: JSON.stringify({ entries }) } }],
+    }));
+    const parsed = await parser.parse({ transcript, timezone: 'Asia/Shanghai', categories: [] });
+    expect(parsed.entries.map(row => new Date(row.occurredAt!).getUTCDate())).toEqual(expected);
   });
 
   it('parses structured entries and reports missing amounts', async () => {

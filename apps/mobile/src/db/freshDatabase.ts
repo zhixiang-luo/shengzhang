@@ -6,6 +6,17 @@ import { schema } from './schema';
 
 let readQueue: Promise<unknown> = Promise.resolve();
 
+export async function withLedgerWriter<T>(write: (client: AppDatabase['$client']) => Promise<T>) {
+  const client = await openDatabaseAsync('shengzhang.db', { useNewConnection: true });
+  try {
+    await client.execAsync('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+    return await write(client);
+  } finally {
+    // A committed replacement must not be reported as a failed operation.
+    await client.closeAsync().catch(() => undefined);
+  }
+}
+
 function isDiskIoError(error: unknown): boolean {
   return error instanceof Error && /Error code 10|disk I\/O error/i.test(error.message);
 }
@@ -36,14 +47,21 @@ async function readOnce<T>(read: (db: AppDatabase) => T | Promise<T>): Promise<T
  * serialized because opening and closing several connections against the same
  * ledger while a native write is finishing can surface SQLITE_IOERR.
  */
-export function withFreshDatabase<T>(read: (db: AppDatabase) => T | Promise<T>): Promise<T> {
+export function withFreshDatabase<T>(
+  read: (db: AppDatabase) => T | Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const readIfCurrent = () => {
+    if (signal?.aborted) throw new Error('读取已取消');
+    return readOnce(read);
+  };
   const run = readQueue.then(async () => {
     try {
-      return await readOnce(read);
+      return await readIfCurrent();
     } catch (error) {
-      if (!isDiskIoError(error)) throw error;
+      if (signal?.aborted || !isDiskIoError(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 150));
-      return readOnce(read);
+      return readIfCurrent();
     }
   });
   readQueue = run.then(

@@ -6,13 +6,14 @@ import {
   type AudioStreamBuffer,
 } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated } from 'react-native';
+import { Animated, AppState } from 'react-native';
 
 import { listCategories } from '../../db/categoryRepository';
 import { useDatabase } from '../../db/DatabaseProvider';
 import { trackAnalyticsEvent } from '../../services/analytics';
-import { getVoiceStreamUrl, parseVoiceTranscript } from '../../services/voiceApi';
+import { createVoiceOperationId, getVoiceStreamUrl, parseVoiceTranscript } from '../../services/voiceApi';
 import { useVoiceResultStore } from '../../stores/voiceResultStore';
+import { createRecordingTransport } from './recordingTransport';
 import { pcm16Level } from './audioChunks';
 import type { VoiceGestureMode } from './gesture';
 import {
@@ -23,6 +24,7 @@ import {
 import { resolveVoiceDraftEntries } from './voiceMapping';
 import {
   resolveVoiceRecoveryAttempt,
+  VoiceParseError,
   type VoiceRecoveryAttempt,
   type VoiceRecoveryStage,
 } from './voiceRecovery';
@@ -38,42 +40,10 @@ export type VoiceCapturePhase =
 
 const MIN_RECORDING_MS = 300;
 const MAX_RECORDING_MS = 30_000;
-const READY_TIMEOUT_MS = 6_000;
-const FINAL_TIMEOUT_MS = 6_000;
+const PARSE_TIMEOUT_MS = 14_000;
 const LEVEL_UPDATE_MS = 70;
 
-type StreamEvent =
-  | { type: 'ready' }
-  | { type: 'partial'; text: string }
-  | { type: 'final'; text: string }
-  | { type: 'error'; code?: string; message?: string };
-
-type FinalWaiter = {
-  promise: Promise<string>;
-  resolve: (text: string) => void;
-  reject: (error: Error) => void;
-};
-
-function wait(milliseconds: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
-}
-
-function withTimeout<T>(promise: Promise<T>, milliseconds: number, message: string) {
-  return Promise.race([
-    promise,
-    wait(milliseconds).then(() => {
-      throw new Error(message);
-    }),
-  ]);
-}
-
-function voiceFailureReason(message: string) {
-  if (message.includes('允许声账使用麦克风')) return 'permission' as const;
-  if (message.includes('超时')) return 'timeout' as const;
-  if (message.includes('连接') || message.includes('火山')) return 'connection' as const;
-  if (message.includes('再按住')) return 'too_short' as const;
-  return 'unknown' as const;
-}
+type FailureReason = 'permission' | 'connection' | 'timeout' | 'provider' | 'too_short' | 'unknown';
 
 export function useVoiceCapture() {
   const db = useDatabase();
@@ -89,14 +59,14 @@ export function useVoiceCapture() {
   const mountedRef = useRef(true);
   const recordingRef = useRef(false);
   const finishingRef = useRef(false);
-  const releaseRef = useRef<{ cancelled: boolean } | null>(null);
+  const sessionRef = useRef(0);
+  const startingRecorderRef = useRef(false);
+  const releasedRef = useRef(false);
+  const gestureRef = useRef<VoiceGestureMode>('idle');
   const transcriptRef = useRef('');
-  const socketRef = useRef<WebSocket | null>(null);
-  const readyWaiterRef = useRef<{
-    resolve: () => void;
-    reject: (error: Error) => void;
-  } | null>(null);
-  const finalWaiterRef = useRef<FinalWaiter | null>(null);
+  const transportRef = useRef<ReturnType<typeof createRecordingTransport> | null>(null);
+  const parseController = useRef<AbortController | null>(null);
+  const operationId = useRef<string | null>(null);
   const recordingStartedAtRef = useRef(0);
   const lastLevelUpdateAtRef = useRef(0);
   const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -108,11 +78,8 @@ export function useVoiceCapture() {
   }, []);
 
   const closeSocket = useCallback(() => {
-    const socket = socketRef.current;
-    socketRef.current = null;
-    readyWaiterRef.current = null;
-    finalWaiterRef.current = null;
-    if (socket && socket.readyState === WebSocket.OPEN) socket.close();
+    transportRef.current?.close();
+    transportRef.current = null;
   }, []);
 
   const resetCaptureState = useCallback((clearTranscript = true) => {
@@ -142,8 +109,12 @@ export function useVoiceCapture() {
       {
         stage = 'recognition',
         transcript: retainedTranscript = transcriptRef.current,
+        exhausted = false,
+        reason = 'unknown',
       }: {
         stage?: VoiceRecoveryStage;
+        exhausted?: boolean;
+        reason?: FailureReason;
         transcript?: string;
       } = {},
     ) => {
@@ -151,10 +122,10 @@ export function useVoiceCapture() {
         stage,
         transcript: retainedTranscript,
       });
-      trackAnalyticsEvent('voice_failed', { reason: voiceFailureReason(message) });
+      trackAnalyticsEvent('voice_failed', { reason });
       updatePhase('error');
       setError(message);
-      setRecovery(attempt);
+      setRecovery(exhausted ? { ...attempt, kind: 'manual' } : attempt);
       transcriptRef.current = attempt.transcript;
       if (mountedRef.current) setTranscript(attempt.transcript);
       audioLevel.setValue(0);
@@ -166,41 +137,16 @@ export function useVoiceCapture() {
     [audioLevel, updatePhase],
   );
 
-  const createReadyWaiter = useCallback(() => {
-    let resolve!: () => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<void>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    readyWaiterRef.current = { resolve, reject };
-    return promise;
-  }, []);
-
-  const createFinalWaiter = useCallback(() => {
-    let resolve!: (text: string) => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<string>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    finalWaiterRef.current = { promise, resolve, reject };
-    return promise;
-  }, []);
-
   const onBuffer = useCallback(
     (buffer: AudioStreamBuffer) => {
-      if (!recordingRef.current) return;
+      if (!recordingRef.current && !startingRecorderRef.current) return;
       const samples = new Int16Array(buffer.data);
       const now = Date.now();
       if (now - lastLevelUpdateAtRef.current >= LEVEL_UPDATE_MS) {
         lastLevelUpdateAtRef.current = now;
         audioLevel.setValue(pcm16Level(samples));
       }
-      const socket = socketRef.current;
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(buffer.data);
-      }
+      transportRef.current?.push(buffer.data);
     },
     [audioLevel],
   );
@@ -223,6 +169,7 @@ export function useVoiceCapture() {
 
   const processTranscript = useCallback(
     async (finalTranscript: string) => {
+      const session = sessionRef.current;
       const normalizedTranscript = finalTranscript.trim();
       transcriptRef.current = normalizedTranscript;
       if (mountedRef.current) setTranscript(normalizedTranscript);
@@ -230,9 +177,20 @@ export function useVoiceCapture() {
       setError(null);
       setRecovery(null);
 
+      const controller = new AbortController();
+      parseController.current = controller;
+      const timeout = setTimeout(() => controller.abort(), PARSE_TIMEOUT_MS);
       try {
         const categories = listCategories(db);
-        const response = await parseVoiceTranscript(normalizedTranscript, categories);
+        operationId.current ??= createVoiceOperationId();
+        const response = await Promise.race([
+          parseVoiceTranscript(normalizedTranscript, categories, controller.signal, operationId.current),
+          new Promise<never>((_, reject) => {
+            controller.signal.addEventListener('abort', () => reject(new VoiceParseError('VOICE_PROVIDER_TIMEOUT')), { once: true });
+          }),
+        ]);
+        if (session !== sessionRef.current) return;
+        if (controller.signal.aborted) throw new VoiceParseError('VOICE_PROVIDER_TIMEOUT');
         const draftEntries = resolveVoiceDraftEntries(response, categories);
         const completed = completeVoiceDraft(draftEntries, {});
         if (completed.ok) {
@@ -261,19 +219,30 @@ export function useVoiceCapture() {
         resetCaptureState();
         updatePhase('idle');
       } catch (caught) {
+        if (session !== sessionRef.current) return;
         closeSocket();
         resetCaptureState(false);
-        showError(caught instanceof Error ? caught.message : '语音识别失败', {
+        const message = controller.signal.aborted
+          ? '整理超时，已保留听到的内容。'
+          : caught instanceof VoiceParseError ? caught.message
+            : '这次没有记入账本，请检查网络和分类后重试。';
+        showError(message, {
           stage: 'structuring',
           transcript: normalizedTranscript,
+          exhausted: caught instanceof VoiceParseError && caught.exhausted,
+          reason: controller.signal.aborted ? 'timeout'
+            : caught instanceof VoiceParseError ? caught.reason : caught instanceof TypeError ? 'connection' : 'unknown',
         });
+      } finally {
+        clearTimeout(timeout);
+        if (parseController.current === controller) parseController.current = null;
       }
     },
     [closeSocket, db, resetCaptureState, showError, updatePhase],
   );
 
   const finishRecording = useCallback(
-    async (cancelled: boolean) => {
+    (cancelled: boolean) => {
       if (finishingRef.current || !recordingRef.current) return;
       finishingRef.current = true;
       const duration = Date.now() - recordingStartedAtRef.current;
@@ -290,58 +259,14 @@ export function useVoiceCapture() {
       if (duration < MIN_RECORDING_MS) {
         closeSocket();
         resetCaptureState();
-        showError('再按住说一句。');
+        showError('再按住说一句。', { reason: 'too_short' });
         return;
       }
 
       updatePhase('processing');
-      const finalPromise = createFinalWaiter();
-      const socket = socketRef.current;
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        closeSocket();
-        const retainedTranscript = transcriptRef.current;
-        resetCaptureState(false);
-        showError('语音连接已断开，请重试。', {
-          stage: 'recognition',
-          transcript: retainedTranscript,
-        });
-        return;
-      }
-      await wait(150);
-      socket.send(JSON.stringify({ type: 'stop' }));
-
-      try {
-        const finalTranscript = (
-          await withTimeout(finalPromise, FINAL_TIMEOUT_MS, '火山语音识别超时，请重试。')
-        ).trim();
-        if (!finalTranscript) {
-          closeSocket();
-          resetCaptureState();
-          updatePhase('idle');
-          trackAnalyticsEvent('voice_cancelled', { reason: 'empty' });
-          return;
-        }
-
-        await processTranscript(finalTranscript);
-      } catch (caught) {
-        closeSocket();
-        const retainedTranscript = transcriptRef.current;
-        resetCaptureState(false);
-        showError(caught instanceof Error ? caught.message : '语音识别失败', {
-          stage: 'recognition',
-          transcript: retainedTranscript,
-        });
-      }
+      transportRef.current?.release();
     },
-    [
-      closeSocket,
-      createFinalWaiter,
-      processTranscript,
-      resetCaptureState,
-      showError,
-      stopRecorder,
-      updatePhase,
-    ],
+    [closeSocket, resetCaptureState, showError, stopRecorder, updatePhase],
   );
 
   const startHold = useCallback(async () => {
@@ -350,7 +275,11 @@ export function useVoiceCapture() {
     // A batch is waiting for its missing amount: finish or abandon it before recording again.
     if (useVoiceResultStore.getState().pending) return;
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    releaseRef.current = null;
+    if (startingRecorderRef.current) return;
+    const session = ++sessionRef.current;
+    operationId.current = null;
+    releasedRef.current = false;
+    gestureRef.current = 'idle';
     finishingRef.current = false;
     transcriptRef.current = '';
     setTranscript('');
@@ -363,17 +292,19 @@ export function useVoiceCapture() {
 
     try {
       const existing = await getRecordingPermissionsAsync();
+      if (session !== sessionRef.current) return;
       if (requiresPermissionExplanation(existing.status as VoicePermissionStatus)) {
         updatePhase('permission-intro');
         return;
       }
       const permission = existing.granted ? existing : await requestRecordingPermissionsAsync();
+      if (session !== sessionRef.current) return;
       const permissionAction = resolveVoicePermissionAction({
         hadPermissionBeforeRequest: existing.granted,
         permissionGranted: permission.granted,
       });
       if (permissionAction === 'permission-denied') {
-        showError('请允许声账使用麦克风，或改用手动记账。');
+        showError('请允许声账使用麦克风，或改用手动记账。', { reason: 'permission' });
         return;
       }
       if (permissionAction === 'show-ready-notice') {
@@ -384,90 +315,65 @@ export function useVoiceCapture() {
         return;
       }
 
-      const socket = new WebSocket(await getVoiceStreamUrl());
-      socketRef.current = socket;
-      const readyPromise = createReadyWaiter();
-      socket.onmessage = (event) => {
-        let message: StreamEvent;
-        try {
-          message = JSON.parse(String(event.data)) as StreamEvent;
-        } catch {
-          return;
-        }
-        if (message.type === 'ready') {
-          readyWaiterRef.current?.resolve();
-          readyWaiterRef.current = null;
-          return;
-        }
-        if (message.type === 'partial') {
-          transcriptRef.current = message.text;
-          if (mountedRef.current) setTranscript(message.text);
-          return;
-        }
-        if (message.type === 'final') {
-          transcriptRef.current = message.text;
-          if (mountedRef.current) setTranscript(message.text);
-          finalWaiterRef.current?.resolve(message.text);
-          finalWaiterRef.current = null;
-          return;
-        }
-        if (message.type === 'error') {
-          if (phaseRef.current === 'processing' && !transcriptRef.current.trim()) {
-            finalWaiterRef.current?.resolve('');
-            finalWaiterRef.current = null;
-            return;
-          }
-          const streamError = new Error(message.message || '火山语音识别失败。');
-          readyWaiterRef.current?.reject(streamError);
-          readyWaiterRef.current = null;
-          finalWaiterRef.current?.reject(streamError);
-          finalWaiterRef.current = null;
-        }
-      };
-      socket.onerror = () => {
-        const streamError = new Error('无法连接火山语音服务。');
-        readyWaiterRef.current?.reject(streamError);
-        readyWaiterRef.current = null;
-        finalWaiterRef.current?.reject(streamError);
-        finalWaiterRef.current = null;
-      };
-      socket.onclose = () => {
-        if (phaseRef.current === 'processing' && !transcriptRef.current.trim()) {
-          finalWaiterRef.current?.resolve('');
-          finalWaiterRef.current = null;
-          socketRef.current = null;
-          return;
-        }
-        const streamError = new Error('火山语音连接提前关闭。');
-        readyWaiterRef.current?.reject(streamError);
-        readyWaiterRef.current = null;
-        finalWaiterRef.current?.reject(streamError);
-        finalWaiterRef.current = null;
-        socketRef.current = null;
-      };
-
-      await withTimeout(readyPromise, READY_TIMEOUT_MS, '火山语音连接超时，请重试。');
-      const released = releaseRef.current as { cancelled: boolean } | null;
-      if (released) {
-        closeSocket();
-        resetCaptureState();
-        if (released.cancelled) {
-          trackAnalyticsEvent('voice_cancelled', { reason: 'cancelled' });
-        } else {
-          showError('再按住说一句。');
-        }
+      if (releasedRef.current) {
+        showError('再按住说一句。', { reason: 'too_short' });
         return;
       }
+      // Permission is already granted. Capture and connect independently so a
+      // short utterance can finish before the first network round trip.
+      transportRef.current = createRecordingTransport(getVoiceStreamUrl(), {
+        partial(text) {
+          if (session !== sessionRef.current) return;
+          transcriptRef.current = text;
+          if (mountedRef.current) setTranscript(text);
+        },
+        final(text) {
+          if (session !== sessionRef.current) return;
+          closeSocket();
+          if (!text) {
+            resetCaptureState();
+            updatePhase('idle');
+            trackAnalyticsEvent('voice_cancelled', { reason: 'empty' });
+            return;
+          }
+          void processTranscript(text);
+        },
+        failed(message, reason) {
+          if (session !== sessionRef.current) return;
+          sessionRef.current++;
+          if (recordingRef.current) stopRecorder();
+          closeSocket();
+          resetCaptureState(false);
+          showError(message, { reason });
+        },
+      });
 
+      startingRecorderRef.current = true;
+      try {
+        await stream.start();
+      } finally {
+        startingRecorderRef.current = false;
+      }
+      // Native startup can complete after the user has already switched to manual entry.
+      if (session !== sessionRef.current) {
+        if (mountedRef.current) stream.stop();
+        return;
+      }
       recordingRef.current = true;
-      await stream.start();
       recordingStartedAtRef.current = Date.now();
       updatePhase('recording');
       trackAnalyticsEvent('voice_started');
-      maxDurationTimerRef.current = setTimeout(() => {
+      if (releasedRef.current) {
         void finishRecording(false);
+        return;
+      }
+      maxDurationTimerRef.current = setTimeout(() => {
+        // Read the current gesture, not the state captured at microphone startup.
+        // A right swipe opens the manual form on release in BottomDock.
+        if (session === sessionRef.current) void finishRecording(gestureRef.current !== 'idle');
       }, MAX_RECORDING_MS);
     } catch (caught) {
+      if (session !== sessionRef.current) return;
       closeSocket();
       const retainedTranscript = transcriptRef.current;
       resetCaptureState(false);
@@ -479,7 +385,8 @@ export function useVoiceCapture() {
   }, [
     audioLevel,
     closeSocket,
-    createReadyWaiter,
+    processTranscript,
+    stopRecorder,
     finishRecording,
     resetCaptureState,
     showError,
@@ -488,6 +395,7 @@ export function useVoiceCapture() {
   ]);
 
   const allowMicrophone = useCallback(async () => {
+    const session = ++sessionRef.current;
     if (noticeTimerRef.current) {
       clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = null;
@@ -495,8 +403,9 @@ export function useVoiceCapture() {
     updatePhase('requesting');
     try {
       const permission = await requestRecordingPermissionsAsync();
+      if (session !== sessionRef.current) return;
       if (!permission.granted) {
-        showError('请允许声账使用麦克风，或改用手动记账。');
+        showError('请允许声账使用麦克风，或改用手动记账。', { reason: 'permission' });
         return;
       }
       updatePhase('permission-ready');
@@ -504,33 +413,58 @@ export function useVoiceCapture() {
         if (phaseRef.current === 'permission-ready') updatePhase('idle');
       }, 3200);
     } catch (caught) {
-      showError(caught instanceof Error ? caught.message : '麦克风没有准备好');
+      if (session === sessionRef.current) showError(caught instanceof Error ? caught.message : '麦克风没有准备好');
     }
   }, [showError, updatePhase]);
 
   const setGestureMode = useCallback((mode: VoiceGestureMode) => {
+    gestureRef.current = mode;
     setCancelArmed(mode === 'cancel');
     setManualArmed(mode === 'manual');
   }, []);
 
+  const dismissOverlay = useCallback(() => {
+    if (phaseRef.current === 'processing') {
+      trackAnalyticsEvent('voice_cancelled', { reason: 'cancelled' });
+    }
+    sessionRef.current++;
+    parseController.current?.abort();
+    if (recordingRef.current) stopRecorder();
+    closeSocket();
+    resetCaptureState();
+    updatePhase('idle');
+  }, [closeSocket, resetCaptureState, stopRecorder, updatePhase]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'background') return;
+      if (phaseRef.current === 'recording' || phaseRef.current === 'requesting') {
+        trackAnalyticsEvent('voice_cancelled', { reason: 'cancelled' });
+        dismissOverlay();
+      } else if (phaseRef.current === 'processing') {
+        dismissOverlay();
+      }
+    });
+    return () => subscription.remove();
+  }, [dismissOverlay]);
+
   const endHold = useCallback(
     (cancelled: boolean) => {
       if (phaseRef.current === 'requesting') {
-        releaseRef.current = { cancelled };
+        if (cancelled) {
+          dismissOverlay();
+          trackAnalyticsEvent('voice_cancelled', { reason: 'cancelled' });
+        } else {
+          releasedRef.current = true;
+        }
         return;
       }
       if (phaseRef.current !== 'recording') return;
       setGestureMode('idle');
       void finishRecording(cancelled);
     },
-    [finishRecording, setGestureMode],
+    [dismissOverlay, finishRecording, setGestureMode],
   );
-
-  const dismissOverlay = useCallback(() => {
-    closeSocket();
-    resetCaptureState();
-    updatePhase('idle');
-  }, [closeSocket, resetCaptureState, updatePhase]);
 
   const retryVoiceRecovery = useCallback(() => {
     if (phaseRef.current !== 'error' || !recovery) return;
@@ -543,7 +477,11 @@ export function useVoiceCapture() {
 
   useEffect(() => {
     mountedRef.current = true;
+    const sessions = sessionRef;
+    const requests = parseController;
     return () => {
+      sessions.current++;
+      requests.current?.abort();
       mountedRef.current = false;
       stream.stop();
       closeSocket();

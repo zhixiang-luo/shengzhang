@@ -82,7 +82,7 @@ export default function SettingsScreen() {
         <View style={styles.group}>
           <SettingRow
             label="数据安全"
-            value={formatLastExportAt(lastExportAt)}
+            value={lastExportAt ? '发起分享 ' + formatLastExportAt(lastExportAt) : '仅在本机'}
             onPress={() => router.push('/data-safety')}
           />
           <SettingRow label="账号与云备份" value="后续版本" />

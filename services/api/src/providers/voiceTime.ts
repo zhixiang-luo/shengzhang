@@ -3,6 +3,7 @@ const DATE_PATTERNS = [
   /(?:周|星期)[一二三四五六日天]/,
   /[上下本这]周/,
   /(?:\d{1,2}|[一二三四五六七八九十]{1,3})月(?:\d{1,2}|[一二三四五六七八九十]{1,3})[日号]/,
+  /\d{1,2}[/-]\d{1,2}|(?:\d{1,2}|[一二三四五六七八九十]{1,3})[日号]/,
   /月底|月初/,
 ];
 
@@ -145,6 +146,7 @@ function wallTimeToIso(parts: DateParts, timezone: string): string {
 
 export function normalizeVoiceOccurredAt(input: {
   transcript: string;
+  entryCount?: number;
   occurredAt: string | null | undefined;
   nowIso: string;
   timezone: string;
@@ -158,8 +160,15 @@ export function normalizeVoiceOccurredAt(input: {
     candidate && !Number.isNaN(candidate.getTime())
       ? dateParts(candidate, input.timezone)
       : null;
-  const spokenDate = spokenDateParts(input.transcript, currentTime);
-  const spokenTime = spokenPeriodTime(input.transcript);
+  // The full transcript is not a reliable time expression for each of its entries.
+  // Anchor a relative date only if no other date could belong to another entry.
+  const otherDate = classifyTemporalExpression(
+    input.transcript.replace(/前天|昨天|昨日|昨晚|今天|今日|今晚|当天|当日/g, ''),
+  ).hasDate;
+  const batch = (input.entryCount ?? 1) > 1;
+  const shared = /(?:都|均)(?:是|在|记在|算在|记到)?(?:前天|昨天|昨日|昨晚|今天|今日|今晚|当天|当日)/.test(input.transcript);
+  const spokenDate = otherDate || (batch && !shared) ? null : spokenDateParts(input.transcript, currentTime);
+  const spokenTime = batch ? null : spokenPeriodTime(input.transcript);
   if (spokenDate) {
     const timeSource =
       spokenTime ?? (temporal.hasTime && candidateDate ? candidateDate : currentTime);
@@ -182,7 +191,7 @@ export function normalizeVoiceOccurredAt(input: {
       input.timezone,
     );
   }
-  if (temporal.hasTime) return input.occurredAt ?? input.nowIso;
+  if (temporal.hasTime) return candidateDate && candidate ? candidate.toISOString() : input.nowIso;
   if (!candidateDate) return input.nowIso;
   return wallTimeToIso(
     {

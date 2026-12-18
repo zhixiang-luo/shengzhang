@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
+import type { VoiceSaveErrorCode } from '@shengzhang/contracts';
+
 import { shanghaiDateKey } from '../security/voice-quota.js';
 
 export const ANALYTICS_EVENT_NAMES = [
@@ -17,6 +19,7 @@ export const ANALYTICS_EVENT_NAMES = [
   'voice_failed',
   'manual_entry_opened',
   'manual_transaction_created',
+  'quick_capture_saved',
   'transaction_updated',
   'transaction_deleted',
   'stats_opened',
@@ -54,6 +57,7 @@ export type AnalyticsEventProperties = {
     | 'privacy'
     | 'other'
     | undefined;
+  errorCode?: VoiceSaveErrorCode | undefined;
   reason?:
     | 'cancelled'
     | 'permission'

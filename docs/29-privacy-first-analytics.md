@@ -49,9 +49,10 @@
 | `voice_saved` | 语音批次实际写入本机 SQLite | 账单条数 |
 | `voice_undone` | 用户撤销刚保存的语音批次 | 账单条数 |
 | `voice_cancelled` | 用户取消或没有说出有效内容 | 原因 |
-| `voice_failed` | 权限、连接、超时、供应商或保存失败 | 原因 |
+| `voice_failed` | 权限、连接、超时、供应商或保存失败 | 原因；本地保存失败时附带固定错误码 |
 | `manual_entry_opened` | 打开手动新增/编辑抽屉 | 平台、App 版本 |
 | `manual_transaction_created` | 手动新增账单成功 | 固定为 1 笔 |
+| `quick_capture_saved` | 快捷记账写入本机 SQLite 成功 | 固定为 1 笔 |
 | `transaction_updated` | 编辑已有账单成功 | 无账单内容 |
 | `transaction_deleted` | 删除账单 | 无账单内容 |
 | `stats_opened` | 打开统计页 | 平台、App 版本 |
@@ -64,8 +65,8 @@
 | `categories_opened` | 打开分类管理 | 平台、App 版本 |
 | `settings_opened` | 打开设置 | 平台、App 版本 |
 | `data_safety_opened` | 打开数据安全页 | 平台、App 版本 |
-| `data_backup_exported` | 成功生成并分享 JSON 备份 | 无账单数量或内容 |
-| `data_csv_exported` | 成功分享 CSV | 无账单数量或内容 |
+| `data_backup_exported` | JSON 文件已生成且系统分享面板正常返回，含用户取消，不证明已保存 | 无账单数量或内容 |
+| `data_csv_exported` | CSV 系统分享面板正常返回，含用户取消，不证明已保存 | 无账单数量或内容 |
 | `data_backup_restored` | JSON 恢复成功 | 无账单数量或内容 |
 | `local_ledger_cleared` | 清空本机账本成功 | 无账单数量或内容 |
 | `feedback_opened` | 打开改进与反馈页 | 平台、App 版本 |
@@ -76,21 +77,24 @@
 
 - 下载人数：按官网匿名访客 ID 去重后的 `download_started` 人数，是下载点击的近似值。
 - 使用人数：至少产生一次 `app_opened` 的匿名安装数量。
-- 激活人数：至少成功保存过一笔语音或手动账单的匿名安装数量。
+- 活跃安装记账率（兼容字段 `activationRate`）按统计期去重。分母是有 `app_opened` 的安装，分子是其中还上报过语音、手动或快捷保存的安装。只描述同期行为，无法据此判断首次激活、保存先后或撤销后留存。活跃安装人均笔数也只统计这个集合。无活跃安装时两项均留空。
 - 使用频率：App 启动次数 / App 活跃安装数；也可结合每日启动次数分析。
 - 语音使用率：发生 `voice_started` 的安装数 / App 活跃安装数。
 - 语音成功率：`voice_completed` / `voice_started`。
 - 缺金额批次：结构化成功即计入 `voice_completed`；补齐后写入才记 `voice_saved`；放弃补金额目前没有单独事件，二者之差只能近似未保存的批次。
-- 累计新增账单：所有 `voice_saved.entryCount` 加所有 `manual_transaction_created`。
+- 快捷记账按保存安装数和笔数独立统计，`quickCaptureWithoutOpen` 单列同期未上报打开事件的快捷保存安装数。每日和累计新增笔数包含全部三种来源。当前事件只表示成功保存，不包含金额、商户、分类、截图、识别正文或具体触发入口。
+- 累计新增账单：所有 `voice_saved.entryCount`、`manual_transaction_created` 和 `quick_capture_saved.entryCount` 之和。
 - 语音撤销：`voice_undone` 次数和撤销条数。
 - D1/D7 留存：用户首次活跃日之后第 1 天/第 7 天是否再次产生 `app_opened`。
-- 功能渗透率：分别统计语音保存、手动新增、统计和分类管理的独立安装数。
+- 功能渗透率：分别统计语音保存、手动新增、快捷记账、统计和分类管理的独立安装数。
 - 搜索使用：统计打开搜索页与提交筛选的独立安装数和事件次数；不上报搜索词、金额、日期、分类名或结果内容。
 - 回顾使用：统计打开回顾、打开预览、调起系统分享的独立安装数和事件次数；不上报金额、分类名、趋势值、日期或图片内容。
 - 数据安全使用：分别统计导出、CSV、恢复和清空的独立安装数与次数；不上报文件内容、金额或分类。
 - 反馈使用：统计打开、提交成功和提交失败；只上报反馈类型和固定失败原因，不上报正文、联系方式或反馈编号。
 - 会话时长：`app_backgrounded.durationMs` 的截断值，仅用于平均使用时长。
 - 语音质量：完成/保存率、客户端结构化耗时 P50/P95 和失败原因分布。
+- 语音保存诊断：只上报 `invalid_entry`、`invalid_category`、`database_busy`、`database_constraint`、`database_storage`、`database_error`、`unknown` 之一，不上报 SQLite 原始异常、金额、分类、备注或转写。
+- 发布顺序：先部署接受可选 `errorCode` 的 API，再发布客户端 OTA。若新版客户端先于 API 上线，统计请求可能被拒绝，但本地保存和重试不受影响。
 
 统计文件分散在用户设备本地，卸载重装会生成新的匿名安装 ID。离线期间事件当前不补传，因此报告是产品趋势数据，不等同于财务级审计。
 

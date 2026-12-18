@@ -1,42 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  isSilentVoiceStop,
-  resolveVolcanoCloseAction,
-} from './voiceStreamState.js';
+import { isFinalRecognitionPacket } from './voiceStreamState.js';
 
-describe('voice stream close state', () => {
-  it('treats an upstream close after stop as a normal final result', () => {
-    expect(
-      resolveVolcanoCloseAction({
-        finished: false,
-        stopping: true,
-      }),
-    ).toBe('finish');
+describe('voice stream packet flags', () => {
+  it('accepts a final result without a sequence', () => {
+    expect(isFinalRecognitionPacket(2, null)).toBe(true);
   });
 
-  it('still reports an unexpected upstream close before stop', () => {
-    expect(
-      resolveVolcanoCloseAction({
-        finished: false,
-        stopping: false,
-      }),
-    ).toBe('error');
+  it('checks the sign of the final sequence', () => {
+    expect(isFinalRecognitionPacket(3, -2)).toBe(true);
+    expect(isFinalRecognitionPacket(3, 2)).toBe(false);
+    expect(isFinalRecognitionPacket(3, null)).toBe(false);
   });
 
-  it('ignores a close after the session already finished', () => {
-    expect(
-      resolveVolcanoCloseAction({
-        finished: true,
-        stopping: false,
-      }),
-    ).toBe('ignore');
-  });
-
-  it('recognizes an empty stopped utterance', () => {
-    expect(isSilentVoiceStop({ stopping: true, text: '' })).toBe(true);
-    expect(isSilentVoiceStop({ stopping: true, text: '   ' })).toBe(true);
-    expect(isSilentVoiceStop({ stopping: true, text: '午饭25' })).toBe(false);
-    expect(isSilentVoiceStop({ stopping: false, text: '' })).toBe(false);
+  it('keeps normal responses provisional', () => {
+    expect(isFinalRecognitionPacket(0, null)).toBe(false);
+    expect(isFinalRecognitionPacket(1, 2)).toBe(false);
   });
 });

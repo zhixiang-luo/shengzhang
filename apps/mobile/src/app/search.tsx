@@ -1,8 +1,8 @@
 import { formatCents } from '@shengzhang/domain';
-import { router, useFocusEffect } from 'expo-router';
-import { useDatabaseRefresh } from '../db/useDatabaseRefresh';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Keyboard,
@@ -18,36 +18,37 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { DateTimePickerSheet } from '../components/DateTimePickerSheet';
 import { Icon } from '../components/Icon';
-import {
-  listCategories,
-  type CategoryRow,
-} from '../db/categoryRepository';
-import { withFreshDatabase } from '../db/freshDatabase';
-import {
-  listAllTransactions,
-  type TransactionRow,
-} from '../db/transactionRepository';
+import { LedgerPageFooter } from '../components/LedgerPageFooter';
+import { listCategories, type CategoryRow } from '../db/categoryRepository';
+import type { AppDatabase } from '../db/DatabaseProvider';
+import { readLegacyLedgerDates, searchTransactionPage, type LedgerPageRequest } from '../db/ledgerReadRepository';
+import type { TransactionRow } from '../db/transactionRepository';
+import { describeLedgerEntry } from '../features/ledger/useLedgerMonth';
+import { useLedgerRead } from '../features/ledger/useLedgerRead';
 import {
   countActiveSearchFilters,
   dateFromLocalDateKey,
-  matchesLedgerSearch,
   normalizeLedgerSearchFilters,
   updateSearchDate,
   type LedgerSearchDateField,
   type LedgerSearchDraft,
-  type SearchCategory,
 } from '../features/search/ledgerSearch';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { colors, radii, spacing, typography } from '../theme/tokens';
-import { formatDayHeading, formatTime, localDateKey } from '../utils/date';
+import { formatDayHeading, formatTime } from '../utils/date';
 
-type SearchEntryView = TransactionRow & {
-  categoryName: string;
-  subcategoryName: string | null;
-  categoryColor: string;
-  categoryIcon: string;
-  localDate: string;
+type SearchInfo = {
+  categories: CategoryRow[];
+  byId: ReadonlyMap<string, CategoryRow>;
+  total: number;
+  legacyDates?: Awaited<ReturnType<typeof readLegacyLedgerDates>>;
 };
+
+const NO_CATEGORIES: CategoryRow[] = [];
+const NO_CATEGORY_MAP: ReadonlyMap<string, CategoryRow> = new Map();
+const SEARCH_INPUT_DELAY = 140;
+const searchResultKey = (entry: TransactionRow) => entry.id;
+const resultSeparator = () => <View style={styles.resultDivider} />;
 
 const EMPTY_DRAFT: LedgerSearchDraft = {
   query: '',
@@ -60,65 +61,28 @@ const EMPTY_DRAFT: LedgerSearchDraft = {
 };
 
 export default function SearchScreen() {
-  const [transactions, setTransactions] = useState<TransactionRow[]>([]);
-  const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [draft, setDraft] = useState<LedgerSearchDraft>(EMPTY_DRAFT);
+  const params = useLocalSearchParams<{ categoryId?: string; onlyUnsubdivided?: string; query?: string; startDate?: string; endDate?: string }>();
+  const [draft, setDraft] = useState<LedgerSearchDraft>(() => {
+    const categoryId = typeof params.categoryId === 'string' && params.categoryId ? params.categoryId : null;
+    return {
+      ...EMPTY_DRAFT,
+      type: categoryId ? 'expense' : 'all',
+      categoryId,
+      onlyUnsubdivided: Boolean(categoryId && params.onlyUnsubdivided === '1'),
+      query: typeof params.query === 'string' ? params.query : '',
+      startDate: typeof params.startDate === 'string' ? params.startDate : null,
+      endDate: typeof params.endDate === 'string' ? params.endDate : null,
+    };
+  });
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [datePickerField, setDatePickerField] = useState<LedgerSearchDateField | null>(
     null,
   );
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const requestRef = useRef(0);
-
-  const load = useCallback(() => {
-    const request = ++requestRef.current;
-    void withFreshDatabase((fresh) => ({
-      transactions: listAllTransactions(fresh),
-      categories: listCategories(fresh, true),
-    }))
-      .then((snapshot) => {
-        if (request !== requestRef.current) return;
-        setTransactions(snapshot.transactions);
-        setCategories(snapshot.categories);
-        setLoadError(null);
-      })
-      .catch((caught) => {
-        if (request !== requestRef.current) return;
-        setLoadError(caught instanceof Error ? caught.message : '账单读取失败');
-      });
-  }, []);
-
   useFocusEffect(
     useCallback(() => {
       trackAnalyticsEvent('ledger_search_opened');
     }, []),
   );
-  useDatabaseRefresh(load);
-
-  const categoryMap = useMemo(
-    () => new Map<string, CategoryRow>(categories.map((category) => [category.id, category])),
-    [categories],
-  );
-
-  const entries = useMemo<SearchEntryView[]>(
-    () =>
-      transactions.map((transaction) => {
-        const category = categoryMap.get(transaction.categoryId);
-        const subcategory = transaction.subcategoryId
-          ? categoryMap.get(transaction.subcategoryId)
-          : null;
-        return {
-          ...transaction,
-          categoryName: category?.name ?? '其他',
-          subcategoryName: subcategory?.name ?? null,
-          categoryColor: category?.color ?? colors.inkTertiary,
-          categoryIcon: subcategory?.icon ?? category?.icon ?? 'other',
-          localDate: localDateKey(transaction.occurredAt),
-        };
-      }),
-    [categoryMap, transactions],
-  );
-
   const normalized = useMemo(() => {
     try {
       return {
@@ -133,16 +97,38 @@ export default function SearchScreen() {
     }
   }, [draft]);
 
-  const results = useMemo(() => {
-    if (!normalized.filters) return [];
-    return entries.filter((entry) =>
-      matchesLedgerSearch(entry, normalized.filters!, categoryMap as Map<string, SearchCategory>),
-    );
-  }, [categoryMap, entries, normalized.filters]);
+  const filters = normalized.filters;
+  const query = filters?.query ?? '';
+  const [settledQuery, setSettledQuery] = useState(query);
+  useEffect(() => {
+    if (query === settledQuery) return;
+    const timer = setTimeout(() => setSettledQuery(query), SEARCH_INPUT_DELAY);
+    return () => clearTimeout(timer);
+  }, [query, settledQuery]);
 
-  const activeFilterCount = normalized.filters
-    ? countActiveSearchFilters(normalized.filters)
-    : 0;
+  const waitingForInput = Boolean(filters && query !== settledQuery);
+  const key = filters && !waitingForInput ? JSON.stringify(filters) : null;
+  const read = useCallback(async (db: AppDatabase, request: LedgerPageRequest, previous?: SearchInfo) => {
+    if (!filters) throw new Error('筛选条件不正确');
+    if (request.cursor && previous) {
+      const page = await searchTransactionPage(db.$client, filters, previous.byId, request, previous.legacyDates);
+      return { ...page, info: previous };
+    }
+    const categories = listCategories(db, true);
+    const byId = new Map(categories.map((category) => [category.id, category]));
+    const legacyDates = await readLegacyLedgerDates(db.$client);
+    const page = await searchTransactionPage(db.$client, filters, byId, request, legacyDates);
+    return { ...page, info: { categories, byId, legacyDates, total: page.total ?? 0 } };
+  }, [filters]);
+  const { snapshot, lastInfo, loading, error: loadError, loadingMore, pageError, loadMore, refresh } = useLedgerRead(key, read);
+  const total = snapshot?.info.total;
+  const categories = lastInfo?.categories ?? NO_CATEGORIES;
+  const categoryMap = lastInfo?.byId ?? NO_CATEGORY_MAP;
+  const renderResult = useCallback(({ item }: { item: TransactionRow }) => (
+    <SearchResultRow transaction={item} categories={categoryMap} />
+  ), [categoryMap]);
+
+  const activeFilterCount = filters ? countActiveSearchFilters(filters) : 0;
 
   const categorySections = useMemo(() => {
     const types: ('expense' | 'income')[] =
@@ -179,12 +165,14 @@ export default function SearchScreen() {
         ...current,
         type,
         categoryId: keepCategory ? current.categoryId : null,
+        onlyUnsubdivided: keepCategory && Boolean(current.onlyUnsubdivided),
       };
     });
   };
 
   const clearFilters = () => {
     setDraft(EMPTY_DRAFT);
+    setSettledQuery('');
     setFiltersOpen(false);
   };
 
@@ -209,14 +197,23 @@ export default function SearchScreen() {
   );
 
   const trackApplied = () => {
-    if (!normalized.filters) return;
+    if (!filters) return;
+    setSettledQuery(filters.query);
     trackAnalyticsEvent('ledger_search_applied', {
-      filterCount: countActiveSearchFilters(normalized.filters),
+      filterCount: countActiveSearchFilters(filters),
     });
   };
 
   const filterButtonLabel =
     activeFilterCount > 0 ? `筛选 ${activeFilterCount}` : '筛选';
+  const selectedCategoryName = draft.categoryId ? categoryMap.get(draft.categoryId)?.name : null;
+  const resultTitle = activeFilterCount > 0 ? '搜索结果' : '最近账单';
+  const dateRangeLabel = draft.startDate === draft.endDate
+    ? draft.startDate
+    : draft.startDate && draft.endDate ? `${draft.startDate} 至 ${draft.endDate}` : null;
+  const resultHint = normalized.error ? '条件有误，暂不显示结果'
+    : total !== undefined ? `${dateRangeLabel ? `${dateRangeLabel} · ` : ''}${total} 笔账单`
+    : loadError ? '请重新读取' : '正在查找账单';
 
   const listHeader = (
     <View>
@@ -322,6 +319,7 @@ export default function SearchScreen() {
                         setDraft((current) => ({
                           ...current,
                           categoryId: selected ? null : category.id,
+                          onlyUnsubdivided: false,
                         }))
                       }
                       style={[
@@ -419,7 +417,7 @@ export default function SearchScreen() {
               ]}
             >
               <Text style={styles.applyText}>
-                {normalized.error ? '检查筛选条件' : `查看 ${results.length} 笔`}
+                {normalized.error ? '检查筛选条件' : total === undefined ? '查看结果' : `查看 ${total} 笔`}
               </Text>
             </Pressable>
           </View>
@@ -429,13 +427,9 @@ export default function SearchScreen() {
       <View style={styles.resultHeading}>
         <View>
           <Text style={styles.resultTitle}>
-            {activeFilterCount > 0 ? '搜索结果' : '最近账单'}
+            {draft.onlyUnsubdivided ? `${selectedCategoryName ?? '历史分类'} · 未细分` : selectedCategoryName ? `${selectedCategoryName}明细` : resultTitle}
           </Text>
-          <Text style={styles.resultHint}>
-            {normalized.error
-              ? '条件有误，暂不显示结果'
-              : `${results.length} 笔账单`}
-          </Text>
+          <Text style={styles.resultHint}>{resultHint}</Text>
         </View>
         {activeFilterCount > 0 ? (
           <Pressable
@@ -451,8 +445,7 @@ export default function SearchScreen() {
       {loadError ? (
         <View style={styles.errorCard}>
           <Text style={styles.errorTitle}>账单没有读出来</Text>
-          <Text style={styles.errorBody}>{loadError}</Text>
-          <Pressable onPress={load} style={styles.retryButton}>
+          <Pressable onPress={refresh} style={styles.retryButton}>
             <Text style={styles.retryText}>重新读取</Text>
           </Pressable>
         </View>
@@ -464,7 +457,7 @@ export default function SearchScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <Pressable
-          accessibilityLabel="返回账本"
+          accessibilityLabel="返回上一页"
           onPress={() => router.back()}
           style={styles.headerButton}
         >
@@ -479,15 +472,22 @@ export default function SearchScreen() {
         keyboardVerticalOffset={8}
         style={styles.keyboardView}
       >
-        <FlatList
+        <FlatList<TransactionRow>
           contentContainerStyle={styles.content}
-          data={loadError ? [] : results}
-          ItemSeparatorComponent={() => <View style={styles.resultDivider} />}
+          data={snapshot?.rows}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={9}
+          onEndReached={pageError ? undefined : loadMore}
+          onEndReachedThreshold={1}
+          ItemSeparatorComponent={resultSeparator}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
-          keyExtractor={(entry) => entry.id}
+          keyExtractor={searchResultKey}
           ListEmptyComponent={
-            loadError ? undefined : (
+            waitingForInput || loading ? (
+              <ActivityIndicator accessibilityLabel="正在查找账单" color={colors.blushDeep} style={styles.empty} />
+            ) : loadError || normalized.error ? undefined : (
               <View style={styles.empty}>
                 <View style={styles.emptyIcon}>
                   <Icon name="search" size={25} color={colors.blushDeep} />
@@ -516,54 +516,8 @@ export default function SearchScreen() {
             )
           }
           ListHeaderComponent={listHeader}
-          renderItem={({ item }) => (
-            <Pressable
-              accessibilityHint="打开账单编辑"
-              accessibilityLabel={`${item.note || item.subcategoryName || item.categoryName}，${item.type === 'income' ? '收入' : '支出'}${formatCents(item.amountMinor)}元`}
-              onPress={() =>
-                router.push({ pathname: '/entry', params: { id: item.id } })
-              }
-              style={({ pressed }) => [
-                styles.resultRow,
-                pressed && styles.resultRowPressed,
-              ]}
-            >
-              <View
-                style={[
-                  styles.categoryIcon,
-                  { backgroundColor: `${item.categoryColor}18` },
-                ]}
-              >
-                <CategoryIcon
-                  color={item.categoryColor}
-                  icon={item.categoryIcon}
-                  size={20}
-                  strokeWidth={1.7}
-                />
-              </View>
-              <View style={styles.resultCopy}>
-                <Text numberOfLines={1} style={styles.resultName}>
-                  {item.note || item.subcategoryName || item.categoryName}
-                </Text>
-                <Text numberOfLines={1} style={styles.resultMeta}>
-                  {item.subcategoryName
-                    ? `${item.categoryName} · ${item.subcategoryName}`
-                    : item.categoryName}
-                  {'  '}
-                  {formatDayHeading(item.occurredAt)} · {formatTime(item.occurredAt)}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.resultAmount,
-                  item.type === 'income' && styles.incomeAmount,
-                ]}
-              >
-                {item.type === 'income' ? '+' : '−'}¥{formatCents(item.amountMinor)}
-              </Text>
-              <Icon name="chevron-right" size={15} color={colors.inkTertiary} />
-            </Pressable>
-          )}
+          ListFooterComponent={<LedgerPageFooter loading={loadingMore} failed={Boolean(pageError)} onRetry={loadMore} />}
+          renderItem={renderResult}
           showsVerticalScrollIndicator={false}
         />
       </KeyboardAvoidingView>
@@ -582,6 +536,37 @@ export default function SearchScreen() {
     </SafeAreaView>
   );
 }
+
+const SearchResultRow = memo(function SearchResultRow({ transaction, categories }: {
+  transaction: TransactionRow;
+  categories: ReadonlyMap<string, CategoryRow>;
+}) {
+  const entry = describeLedgerEntry(transaction, categories);
+  const name = entry.note || entry.subcategoryName || entry.categoryName;
+  const income = entry.type === 'income';
+  const amount = formatCents(entry.amountMinor);
+  return (
+    <Pressable
+      accessibilityHint="打开账单编辑"
+      accessibilityLabel={`${name}，${income ? '收入' : '支出'}${amount}元`}
+      onPress={() => router.push({ pathname: '/entry', params: { id: entry.id } })}
+      style={({ pressed }) => [styles.resultRow, pressed && styles.resultRowPressed]}
+    >
+      <View style={[styles.categoryIcon, { backgroundColor: `${entry.categoryColor}18` }]}>
+        <CategoryIcon color={entry.categoryColor} icon={entry.categoryIcon} size={20} strokeWidth={1.7} />
+      </View>
+      <View style={styles.resultCopy}>
+        <Text numberOfLines={1} style={styles.resultName}>{name}</Text>
+        <Text numberOfLines={1} style={styles.resultMeta}>
+          {entry.subcategoryName ? `${entry.categoryName} · ${entry.subcategoryName}` : entry.categoryName}
+          {'  '}{formatDayHeading(entry.occurredAt)} · {formatTime(entry.occurredAt)}
+        </Text>
+      </View>
+      <Text style={[styles.resultAmount, income && styles.incomeAmount]}>{income ? '+' : '−'}¥{amount}</Text>
+      <Icon name="chevron-right" size={15} color={colors.inkTertiary} />
+    </Pressable>
+  );
+});
 
 function DateRangeField({
   label,
@@ -1083,12 +1068,6 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: 14,
     fontWeight: '700',
-  },
-  errorBody: {
-    marginTop: 5,
-    color: colors.inkSecondary,
-    fontSize: 12,
-    lineHeight: 18,
   },
   retryButton: {
     alignSelf: 'flex-start',

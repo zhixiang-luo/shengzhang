@@ -5,5 +5,5 @@ export type BootPresentation = 'waiting' | 'full-intro' | 'quick-intro' | 'none'
 
 export function resolveBootPresentation({ hasSeenIntro }: { hasSeenIntro: boolean }): BootPresentation {
   if (!hasSeenIntro) return 'full-intro';
-  return 'quick-intro';
+  return 'none';
 }

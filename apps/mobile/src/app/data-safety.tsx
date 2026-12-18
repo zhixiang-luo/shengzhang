@@ -1,7 +1,7 @@
 import { buildBackupDocument, buildTransactionsCsv, parseBackupText } from '@shengzhang/domain';
 import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,16 +15,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Icon } from '../components/Icon';
 import {
-  clearLocalLedger,
-  markExportCompleted,
+  changeLocalLedger,
+  LedgerChangedError,
+  readLedgerCounts,
+  type LedgerCounts,
+  markBackupShareRequested,
   readLastExportAt,
   readLocalSnapshot,
-  restoreLocalSnapshot,
 } from '../db/dataSafetyRepository';
+import { withFreshDatabase, withLedgerWriter } from '../db/freshDatabase';
 import { useDatabase } from '../db/DatabaseProvider';
 import {
   buildClearConfirmation,
   buildRestoreConfirmation,
+  describeBackup,
   formatDataSafetyError,
   formatLastExportAt,
 } from '../features/dataSafety/dataSafetyMessages';
@@ -32,7 +36,7 @@ import { trackAnalyticsEvent } from '../services/analytics';
 import { pickBackupFile, shareTextFile } from '../services/dataSafetyFiles';
 import { colors, radii, spacing, typography } from '../theme/tokens';
 
-type BusyAction = 'json' | 'csv' | 'restore' | 'clear' | null;
+type BusyAction = 'json' | 'csv' | 'verify' | 'restore' | 'clear' | null;
 
 function confirmAction(title: string, message: string, confirmText: string) {
   return new Promise<boolean>((resolve) => {
@@ -49,23 +53,53 @@ function confirmAction(title: string, message: string, confirmText: string) {
 
 export default function DataSafetyScreen() {
   const db = useDatabase();
-  const [transactionCount, setTransactionCount] = useState(0);
-  const [categoryCount, setCategoryCount] = useState(0);
+  const [counts, setCounts] = useState<LedgerCounts | null>(null);
+  const locked = useRef(false);
+  const loadId = useRef(0);
   const [lastExportAt, setLastExportAt] = useState<string | null>(null);
   const [busy, setBusy] = useState<BusyAction>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const cancelRestore = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    const id = ++loadId.current;
+    setCounts(null);
+    setError(null);
     try {
-      const snapshot = await readLocalSnapshot(db);
-      setTransactionCount(snapshot.transactions.filter((transaction) => !transaction.deletedAt).length);
-      setCategoryCount(snapshot.categories.length);
-      setLastExportAt(await readLastExportAt(db));
-      setError(null);
-    } catch (caught) {
+      const summary = await withFreshDatabase(async fresh => ({
+        counts: await readLedgerCounts(fresh.$client),
+        last: await readLastExportAt(fresh),
+      }));
+      if (id !== loadId.current || !summary) return;
+      setCounts(summary.counts);
+      setLastExportAt(summary.last);
+    } catch {
+      if (id === loadId.current) setError('本机账本读取失败，请重新读取后再操作。');
+    }
+  }, []);
+
+  const begin = (action: NonNullable<BusyAction>) => {
+    if (locked.current || !counts) return false;
+    locked.current = true;
+    setBusy(action);
+    setError(null);
+    return true;
+  };
+
+  const finish = () => {
+    locked.current = false;
+    setBusy(null);
+  };
+
+  const reportChangeError = async (caught: unknown) => {
+    if (caught instanceof LedgerChangedError) {
+      await refresh();
+      setError(caught.message);
+    } else {
       setError(formatDataSafetyError(caught));
     }
-  }, [db]);
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -75,8 +109,7 @@ export default function DataSafetyScreen() {
   );
 
   const exportJson = async () => {
-    setBusy('json');
-    setError(null);
+    if (!begin('json')) return;
     try {
       const exportedAt = new Date().toISOString();
       const document = buildBackupDocument({
@@ -90,20 +123,23 @@ export default function DataSafetyScreen() {
         mimeType: 'application/json',
         dialogTitle: '保存声账备份',
       });
-      await markExportCompleted(db, exportedAt);
-      setLastExportAt(exportedAt);
       trackAnalyticsEvent('data_backup_exported');
-      Alert.alert('备份已生成', '请把 JSON 文件保存到云盘或电脑；这个文件可以完整恢复账本。');
+      try {
+        await markBackupShareRequested(db, exportedAt);
+        setLastExportAt(exportedAt);
+      } catch {
+        setError('未能记录本次分享时间。请在保存位置查找文件并验证备份。');
+      }
+      Alert.alert('请确认备份已保存', '声账无法确认分享结果。请在保存位置找到 JSON 文件，再用“验证备份”检查。');
     } catch (caught) {
       setError(formatDataSafetyError(caught));
     } finally {
-      setBusy(null);
+      finish();
     }
   };
 
   const exportCsv = async () => {
-    setBusy('csv');
-    setError(null);
+    if (!begin('csv')) return;
     try {
       const snapshot = await readLocalSnapshot(db);
       const categoryMap = new Map(snapshot.categories.map((category) => [category.id, category]));
@@ -132,65 +168,79 @@ export default function DataSafetyScreen() {
     } catch (caught) {
       setError(formatDataSafetyError(caught));
     } finally {
-      setBusy(null);
+      finish();
     }
   };
 
-  const restoreJson = async () => {
-    setBusy('restore');
-    setError(null);
+  const verifyJson = async () => {
+    if (!begin('verify')) return;
     try {
       const picked = await pickBackupFile();
       if (!picked) return;
       const backup = parseBackupText(picked.text);
-      const confirmation = buildRestoreConfirmation(backup, transactionCount);
-      if (!(await confirmAction(confirmation.title, confirmation.message, '继续恢复'))) return;
-      if (
-        transactionCount > 0 &&
-        !(await confirmAction(
-          '最后确认覆盖',
-          '恢复会替换当前本机账本。这个操作无法撤销，请确认已经导出当前数据。',
-          '确认覆盖',
-        ))
-      ) {
-        return;
-      }
-      await restoreLocalSnapshot(db, backup.data);
-      await refresh();
-      trackAnalyticsEvent('data_backup_restored');
-      Alert.alert('恢复完成', `已恢复 ${backup.counts.transactions} 笔账单和 ${backup.counts.categories} 个分类。`);
+      Alert.alert('文件校验通过', describeBackup(backup) + '\n\n本次只验证文件，没有覆盖本机账本。');
     } catch (caught) {
       setError(formatDataSafetyError(caught));
     } finally {
-      setBusy(null);
+      finish();
+    }
+  };
+
+  const restoreJson = async () => {
+    if (!begin('restore')) return;
+    cancelRestore.current = false;
+    const cancelled = new Error('已取消恢复');
+    const onProgress = (done: number, total: number) => {
+      if (cancelRestore.current) throw cancelled;
+      setProgress(done === total ? null : Math.floor(done * 100 / total));
+    };
+    try {
+      const picked = await pickBackupFile();
+      if (!picked) return;
+      const backup = parseBackupText(picked.text);
+      const restored = await withLedgerWriter(client =>
+        changeLocalLedger(client, { kind: 'restore', data: backup.data, onProgress }, async current => {
+          const preview = buildRestoreConfirmation(backup, current);
+          if (!(await confirmAction(preview.title, preview.message, '继续恢复'))) return false;
+          return confirmAction('最后确认覆盖', '当前账本将被替换。请确认已保存需要保留的本机数据。', '确认覆盖');
+        }),
+      );
+      await refresh();
+      if (!restored) return;
+      trackAnalyticsEvent('data_backup_restored');
+      const visible = backup.data.transactions.filter(row => row.deletedAt === null).length;
+      Alert.alert('恢复完成', `已恢复 ${visible} 笔可见账单和 ${backup.counts.categories} 个分类。`);
+    } catch (caught) {
+      if (caught === cancelled) Alert.alert('已取消恢复', '本机账本保持不变。');
+      else await reportChangeError(caught);
+    } finally {
+      setProgress(null);
+      finish();
     }
   };
 
   const clearLedger = async () => {
-    setBusy('clear');
-    setError(null);
+    if (!begin('clear')) return;
     try {
-      const first = buildClearConfirmation(transactionCount);
-      if (!(await confirmAction(first.title, first.message, '继续'))) return;
-      if (
-        !(await confirmAction(
-          '确认永久清空',
-          '清空后账单无法恢复，内置分类会重新出现。确定继续吗？',
-          '永久清空',
-        ))
-      ) {
-        return;
-      }
-      await clearLocalLedger(db);
+      const cleared = await withLedgerWriter(client =>
+        changeLocalLedger(client, { kind: 'clear' }, async current => {
+          const first = buildClearConfirmation(current);
+          if (!(await confirmAction(first.title, first.message, '继续'))) return false;
+          return confirmAction('确认永久清空', '清空后账单无法恢复，内置分类会重新出现。确定继续吗？', '永久清空');
+        }),
+      );
       await refresh();
+      if (!cleared) return;
       trackAnalyticsEvent('local_ledger_cleared');
       Alert.alert('本机账本已清空', '内置分类已经恢复。');
     } catch (caught) {
-      setError(formatDataSafetyError(caught));
+      await reportChangeError(caught);
     } finally {
-      setBusy(null);
+      finish();
     }
   };
+
+  const disabled = !counts || busy !== null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -214,21 +264,25 @@ export default function DataSafetyScreen() {
 
         <View style={styles.stats}>
           <View style={styles.stat}>
-            <Text style={styles.statValue}>{transactionCount}</Text>
+            <Text style={styles.statValue}>{counts?.transactionCount ?? '—'}</Text>
             <Text style={styles.statLabel}>本机账单</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.stat}>
-            <Text style={styles.statValue}>{categoryCount}</Text>
+            <Text style={styles.statValue}>{counts?.categoryCount ?? '—'}</Text>
             <Text style={styles.statLabel}>分类</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.stat}>
-            <Text style={styles.lastExport}>{formatLastExportAt(lastExportAt)}</Text>
-            <Text style={styles.statLabel}>最近导出</Text>
+            <Text style={styles.lastExport}>{counts ? formatLastExportAt(lastExportAt) : '—'}</Text>
+            <Text style={styles.statLabel}>最近发起分享</Text>
           </View>
         </View>
 
+        {!counts && !error ? <ActivityIndicator accessibilityLabel="正在读取本机账本" color={colors.blushDeep} /> : null}
+        {!counts && error ? (
+          <ActionRow label="重新读取" description="读取成功后才能恢复或清空账本。" busy={false} disabled={busy !== null} onPress={() => void refresh()} last />
+        ) : null}
         {error ? (
           <View style={styles.errorCard}>
             <Text style={styles.errorTitle}>数据操作没有完成</Text>
@@ -236,32 +290,58 @@ export default function DataSafetyScreen() {
           </View>
         ) : null}
 
+        <Text style={styles.sectionLabel}>迁移旧账</Text>
+        <View style={styles.group}>
+          <ActionRow label="导入其他 App 的账单" description="预览明细、核对重复项，再追加到本机账本。" busy={false} disabled={disabled} onPress={() => router.push('/import-ledger')} last />
+        </View>
+
         <Text style={styles.sectionLabel}>带走与恢复</Text>
         <View style={styles.group}>
           <ActionRow
+            disabled={disabled}
             busy={busy === 'json'}
-            description="完整账单、分类、排序和语音批次关联。恢复时覆盖当前账本。"
+            description="明文文件，含账单、分类、已删除记录和语音转写，请妥善保管。"
             label="导出 JSON 备份"
             onPress={() => void exportJson()}
           />
           <ActionRow
+            disabled={disabled}
             busy={busy === 'csv'}
             description="适合用 Excel 或 WPS 查看中文账单，不作为恢复格式。"
             label="导出 CSV 账单"
             onPress={() => void exportCsv()}
           />
           <ActionRow
-            busy={busy === 'restore'}
-            description="选择之前导出的声账 JSON；文件损坏时不会改动现有账本。"
-            label="从 JSON 恢复"
-            onPress={() => void restoreJson()}
-            last
+            disabled={disabled}
+            busy={busy === 'verify'}
+            description="选择保存的 JSON，核对文件、日期和笔数，不会覆盖账本。"
+            label="验证备份"
+            onPress={() => void verifyJson()}
           />
+          <ActionRow
+            disabled={disabled}
+            busy={busy === 'restore'}
+            description="确认后替换整个本机账本。换机前请先验证备份。"
+            label={progress === null ? '从 JSON 恢复' : `正在恢复 ${progress}%`}
+            onPress={() => void restoreJson()}
+            last={progress === null}
+          />
+          {progress !== null ? (
+            <ActionRow
+              label="取消恢复"
+              description="停止写入并保留原账本。"
+              busy={false}
+              disabled={false}
+              onPress={() => { cancelRestore.current = true; }}
+              last
+            />
+          ) : null}
         </View>
 
         <Text style={styles.sectionLabel}>危险操作</Text>
         <View style={styles.group}>
           <ActionRow
+            disabled={disabled}
             busy={busy === 'clear'}
             danger
             description="永久删除本机账单、分类排序和语音批次；无法从服务器找回。"
@@ -283,6 +363,7 @@ function ActionRow({
   label,
   description,
   busy,
+  disabled,
   danger = false,
   last = false,
   onPress,
@@ -290,6 +371,7 @@ function ActionRow({
   label: string;
   description: string;
   busy: boolean;
+  disabled: boolean;
   danger?: boolean;
   last?: boolean;
   onPress: () => void;
@@ -297,7 +379,7 @@ function ActionRow({
   return (
     <Pressable
       accessibilityLabel={label}
-      disabled={busy}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.actionRow,

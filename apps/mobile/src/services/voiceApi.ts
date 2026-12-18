@@ -3,10 +3,14 @@ import {
   type VoiceParseResponse,
 } from '@shengzhang/contracts';
 import { fetch } from 'expo/fetch';
+import { z } from 'zod';
+import { VoiceParseError } from '../features/voice/voiceRecovery';
 
 import type { CategoryRow } from '../db/categoryRepository';
 import { API_BASE_URL } from '../config/env';
 import { getInstallationId } from './installationId';
+
+export { randomUUID as createVoiceOperationId } from 'expo-crypto';
 
 export async function getVoiceStreamUrl(): Promise<string> {
   const baseUrl = API_BASE_URL.replace(/^http/, 'ws');
@@ -31,15 +35,19 @@ function buildCategoryTree(categories: CategoryRow[]) {
 export async function parseVoiceTranscript(
   transcript: string,
   categories: CategoryRow[],
+  signal?: AbortSignal,
+  operationId?: string,
 ): Promise<VoiceParseResponse> {
   const response = await fetch(`${API_BASE_URL}/v1/voice/parse-transcript`, {
     method: 'POST',
+    signal,
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
       installationId: await getInstallationId(),
+      operationId,
       transcript,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
       categories: buildCategoryTree(categories),
@@ -47,8 +55,8 @@ export async function parseVoiceTranscript(
   });
   const payload: unknown = await response.json();
   if (!response.ok) {
-    const error = payload as { error?: { message?: string } };
-    throw new Error(error.error?.message || '账单整理失败');
+    const error = z.object({ error: z.object({ code: z.string() }) }).safeParse(payload);
+    throw new VoiceParseError(error.data?.error.code);
   }
   return voiceParseResponseSchema.parse(payload);
 }

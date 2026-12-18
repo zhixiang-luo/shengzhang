@@ -15,12 +15,12 @@ describe('resolveBootPresentation', () => {
     ).toBe('full-intro');
   });
 
-  it('plays the quick intro on every returning process cold start', () => {
+  it('lets returning users interact as soon as the ledger is ready', () => {
     expect(
       resolveBootPresentation({
         hasSeenIntro: true,
       }),
-    ).toBe('quick-intro');
+    ).toBe('none');
   });
 
   it('uses the approved intro durations', () => {

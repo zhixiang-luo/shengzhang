@@ -1,4 +1,5 @@
 import type { BackupDocumentV1 } from '@shengzhang/domain';
+import type { LedgerPreview } from '../../db/dataSafetyRepository';
 
 const SHANGHAI_TIME_ZONE = 'Asia/Shanghai';
 
@@ -22,32 +23,50 @@ function shanghaiParts(value: string | Date) {
 }
 
 export function formatLastExportAt(value: string | null, now = new Date()): string {
-  if (!value) return '还没有导出过';
+  if (!value || !Number.isFinite(Date.parse(value))) return '暂无记录';
   const exported = shanghaiParts(value);
   const today = shanghaiParts(now).date;
   return exported.date === today ? `今天 ${exported.time}` : `${exported.date} ${exported.time}`;
 }
 
-export function buildRestoreConfirmation(
-  backup: BackupDocumentV1,
-  currentTransactionCount: number,
-) {
+export function describeBackup(backup: BackupDocumentV1) {
   const exported = shanghaiParts(backup.exportedAt);
-  const source = `备份包含 ${backup.counts.transactions} 笔账单、${backup.counts.categories} 个分类，导出于 ${exported.date} ${exported.time}。`;
-  const consequence =
-    currentTransactionCount > 0
-      ? `当前本机的 ${currentTransactionCount} 笔账单将被覆盖，且无法撤销。建议先导出当前账本。`
-      : '本机还没有账单，可以直接恢复。';
+  let deleted = 0;
+  let first = Infinity;
+  let last = -Infinity;
+  for (const row of backup.data.transactions) {
+    if (row.deletedAt !== null) { deleted++; continue; }
+    const time = Date.parse(row.occurredAt);
+    first = Math.min(first, time);
+    last = Math.max(last, time);
+  }
+  const period = first <= last
+    ? `账单日期为 ${shanghaiParts(new Date(first)).date} 至 ${shanghaiParts(new Date(last)).date}（北京时间）。`
+    : '';
+  const history = deleted ? `另含 ${deleted} 笔已删除记录，恢复后不显示。` : '';
+  return `备份包含 ${backup.counts.transactions - deleted} 笔可见账单、${backup.counts.categories} 个分类，导出于 ${exported.date} ${exported.time}。${period}${history}`;
+}
+
+function describeCurrentLedger(current: LedgerPreview) {
+  const { transactionCount, categoryCount, firstDay, lastDay, deletedCount } = current;
+  const range = firstDay && lastDay ? `本机账单日期为 ${firstDay} 至 ${lastDay}（北京时间）。` : '';
+  const history = deletedCount ? `本机另有 ${deletedCount} 笔已删除记录。` : '';
+  return `本机现有 ${transactionCount} 笔可见账单、${categoryCount} 个分类。${range}${history}`;
+}
+
+export function buildRestoreConfirmation(backup: BackupDocumentV1, current: LedgerPreview) {
+  const source = describeBackup(backup);
+  const consequence = describeCurrentLedger(current) + '恢复会替换本机账本、分类和历史记录，无法撤销。';
   return {
     title: '恢复这份备份？',
     message: `${source}\n\n${consequence}`,
   };
 }
 
-export function buildClearConfirmation(transactionCount: number) {
+export function buildClearConfirmation(current: LedgerPreview) {
   return {
     title: '清空本机账本？',
-    message: `将永久删除 ${transactionCount} 笔账单、分类排序和语音批次。当前没有云备份，删除后无法从服务器找回。建议先导出 JSON 备份。`,
+    message: describeCurrentLedger(current) + '账单、历史记录、自定义分类和语音批次将永久删除。当前没有云备份，建议先导出 JSON 备份。',
   };
 }
 

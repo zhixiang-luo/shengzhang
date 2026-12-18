@@ -6,15 +6,15 @@
   --surface-soft: #f3eee5;
   --surface-warm: #f7ddd8;
   --ink: #292624;
-  --ink-soft: #726b64;
-  --muted: #a39a91;
+  --ink-soft: #5d5751;
+  --muted: #69625b;
   --faint: #c9beb3;
   --line: rgba(74, 61, 52, 0.085);
   --line-strong: rgba(74, 61, 52, 0.14);
   --accent: #e89a96;
   --accent-deep: #9d5657;
   --accent-soft: #f7ddd8;
-  --green: #63795e;
+  --green: #52694d;
   --green-soft: #e5ebe1;
   --blue: #7696b0;
   --yellow: #d3a251;
@@ -836,6 +836,8 @@ a {
 
 .date-head {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   align-items: baseline;
   justify-content: space-between;
   padding: 6px 3px 9px;
@@ -848,7 +850,7 @@ a {
 
 .date-head span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .transaction-list {

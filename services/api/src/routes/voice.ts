@@ -1,25 +1,14 @@
 import { randomUUID } from 'node:crypto';
 
+import { voiceCategorySchema, voiceTranscriptRequestSchema } from '@shengzhang/contracts';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import type { VoiceProvider } from '../providers/voice.js';
 import { resolveClientIp } from '../security/client-ip.js';
 import type { VoiceAccessDecision, VoiceAccessGuard } from '../security/rate-limit.js';
+import { TranscriptAttempts } from '../security/transcript-attempts.js';
 import type { VoiceQuota } from '../security/voice-quota.js';
-
-const categorySchema = z.object({
-  name: z.string().min(1),
-  type: z.enum(['expense', 'income']),
-  children: z.array(z.string()),
-});
-
-const parseTranscriptSchema = z.object({
-  installationId: z.string().min(1).max(200),
-  transcript: z.string().trim().min(1).max(2000),
-  timezone: z.string().min(1).max(100).default('Asia/Shanghai'),
-  categories: z.array(categorySchema).max(80),
-});
 
 export const voiceRoutes: FastifyPluginAsync<{
   provider: VoiceProvider;
@@ -27,6 +16,7 @@ export const voiceRoutes: FastifyPluginAsync<{
   partialQuota: VoiceQuota;
   accessGuard: VoiceAccessGuard;
 }> = async (app, options) => {
+  const attempts = new TranscriptAttempts(options.quota, options.provider);
   const accessLimitError = (
     reply: FastifyReply,
     decision: Extract<VoiceAccessDecision, { allowed: false }>,
@@ -132,7 +122,7 @@ export const voiceRoutes: FastifyPluginAsync<{
     if (!access.allowed) return accessLimitError(reply, access);
 
     const startedAt = performance.now();
-    const parsedBody = parseTranscriptSchema.safeParse(request.body);
+    const parsedBody = voiceTranscriptRequestSchema.safeParse(request.body);
     if (!parsedBody.success) {
       return reply.code(400).send({
         error: {
@@ -141,8 +131,8 @@ export const voiceRoutes: FastifyPluginAsync<{
         },
       });
     }
-    const input = parsedBody.data;
-    if (!options.quota.consume(input.installationId)) {
+    const attempt = attempts.start(parsedBody.data);
+    if (!attempt) {
       return reply.code(429).send({
         error: {
           code: 'VOICE_RATE_LIMITED',
@@ -151,16 +141,16 @@ export const voiceRoutes: FastifyPluginAsync<{
       });
     }
     try {
-      const result = await options.provider.parseTranscript(input);
+      const { result, requestId } = await attempt;
       return {
-        requestId: randomUUID(),
+        requestId,
         transcript: result.transcript,
         entries: result.entries,
         unresolvedFields: result.unresolvedFields,
         latencyMs: Math.round(performance.now() - startedAt),
       };
     } catch (error) {
-      request.log.error({ err: error }, 'Voice transcript parsing failed');
+      request.log.error({ reason: 'provider_failure' }, 'Voice transcript parsing failed');
       return providerError(reply, error);
     }
   });
@@ -225,7 +215,7 @@ export const voiceRoutes: FastifyPluginAsync<{
       typeof categoryValue.value === 'string'
         ? categoryValue.value
         : '[]';
-    const categories = z.array(categorySchema).parse(JSON.parse(categoryJson));
+    const categories = z.array(voiceCategorySchema).parse(JSON.parse(categoryJson));
 
     let result: Awaited<ReturnType<VoiceProvider['parse']>>;
     try {

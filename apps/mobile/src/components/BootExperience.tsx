@@ -96,8 +96,8 @@ export function BootExperience({ children }: { children: ReactNode }) {
   }, [introFinished, overlayMode]);
 
   useEffect(() => {
-    if (contentReady && !overlayMode) hideNativeSplash();
-  }, [contentReady, hideNativeSplash, overlayMode]);
+    if (contentReady && presentation === 'none') hideNativeSplash();
+  }, [contentReady, hideNativeSplash, presentation]);
 
   useEffect(() => {
     if (!overlayMode || !contentReady || !introFinished || closingRef.current) return;

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-const endpoint = "http://127.0.0.1:9333/json/list";
+const endpoint = `http://127.0.0.1:${Number(process.env.PROTOTYPE_QA_PORT || 9333)}/json/list`;
 const targets = await (await fetch(endpoint)).json();
 const target = targets.find((item) => item.type === "page" && item.url.includes("index.html"));
 
@@ -77,13 +77,13 @@ await send("Runtime.enable");
 await send("Page.enable");
 await send("DOM.enable");
 await send("Emulation.setDeviceMetricsOverride", {
-  width: 390,
+  width: Number(process.env.PROTOTYPE_QA_WIDTH || 390),
   height: 844,
   deviceScaleFactor: 1,
   mobile: true
 });
 await send("Page.navigate", {
-  url: "file:///Users/luozhixiang/Desktop/Codex/产品/声账/prototype/index.html?scenario=home&capture=1"
+  url: new URL("./index.html?scenario=home&capture=1", import.meta.url).href
 });
 await wait(900);
 
@@ -132,6 +132,10 @@ check("语音撤销", snapshot.undoGone && snapshot.modalClosed, JSON.stringify(
 check("撤销后账单数恢复", beforeVoice === (await evaluate(`document.querySelectorAll('.transaction-row').length`)), `before=${beforeVoice}`);
 
 await scenario("manual-entry");
+check("手动新增默认未细分", await evaluate(`document.querySelector('.sub-chip.active')?.textContent === '未细分'`));
+await click('[data-action="editor-subcategory"]:not([data-value=""])');
+await click('[data-action="editor-category"]:not(.selected)');
+check("切换大类清除子分类", await evaluate(`document.querySelector('.sub-chip.active')?.textContent === '未细分'`));
 await click('[data-action="editor-key"][data-key="2"]');
 await click('[data-action="editor-key"][data-key="5"]');
 await click('[data-action="save-editor"]');
@@ -147,6 +151,12 @@ snapshot = await evaluate(`({
 })`);
 check("月度统计图表", snapshot.bars >= 28 && snapshot.donut && snapshot.totals >= 4, JSON.stringify(snapshot));
 check("统计页无横向溢出", snapshot.overflow <= 1, `overflow=${snapshot.overflow}`);
+
+await click('details:has([data-category="food"][data-sub=""]) summary');
+await click('[data-category="food"][data-sub=""]');
+snapshot = await evaluate(`({ title: document.querySelector('.section-heading h2')?.textContent,
+  notes: [...document.querySelectorAll('.transaction-row')].map(row => row.textContent) })`);
+check("未细分明细只包含对应支出", snapshot.title === '餐饮 · 未细分' && snapshot.notes.length === 1 && snapshot.notes[0].includes('椰椰拿铁'), JSON.stringify(snapshot));
 
 await scenario("login");
 await click('[data-action="allow-login"]');
@@ -192,18 +202,66 @@ check("云备份页无横向溢出", snapshot.overflow <= 1, `overflow=${snapsho
 
 await scenario("export");
 await wait(200);
+const fixtureUrl = new URL("./fixtures/backup-sample.json", import.meta.url);
 const documentNode = await send("DOM.getDocument", { depth: 1 });
 const fileInput = await send("DOM.querySelector", {
   nodeId: documentNode.root.nodeId,
   selector: "#importBackupInput"
 });
+await evaluate(`document.querySelector('#importBackupInput').dataset.mode = 'verify-json'`);
 await send("DOM.setFileInputFiles", {
   nodeId: fileInput.nodeId,
-  files: [fileURLToPath(new URL("./fixtures/backup-sample.json", import.meta.url))]
+  files: [fileURLToPath(fixtureUrl)]
+});
+await wait(250);
+check("验证文件保留原账本", await evaluate(`!!document.querySelector('#importBackupInput') && document.body.innerText.includes('账本未变') && !document.querySelector('.confirm-card')`));
+await evaluate(`document.querySelector('#importBackupInput').dataset.mode = 'import-json'`);
+await send("DOM.setFileInputFiles", {
+  nodeId: fileInput.nodeId,
+  files: [fileURLToPath(fixtureUrl)]
 });
 await wait(600);
+await click('[data-action="dialog-confirm"]');
+check("恢复前二次确认", await evaluate(`document.body.innerText.includes('最后确认覆盖')`));
+await click('[data-action="dialog-confirm"]');
+const fixture = JSON.parse(await fs.readFile(fixtureUrl, "utf8"));
+const importedDate = new Date(fixture.transactions[0].occurredAt);
+const currentDate = new Date();
+const monthOffset = (importedDate.getFullYear() - currentDate.getFullYear()) * 12
+  + importedDate.getMonth() - currentDate.getMonth();
+for (let index = 0; index < Math.abs(monthOffset); index += 1) {
+  await click(monthOffset < 0 ? '[data-action="month-prev"]' : '[data-action="month-next"]');
+}
 snapshot = await evaluate(`({ imported: document.body.innerText.includes('导入测试'), restoredScreen: !!document.querySelector('.bottom-nav'), toast: !!document.querySelector('.toast') })`);
 check("JSON 备份恢复", snapshot.imported && snapshot.restoredScreen, JSON.stringify(snapshot));
+
+await scenario("export");
+const detailDay = await evaluate(`(() => {
+  const date = new Date(${JSON.stringify(importedDate.toISOString())});
+  date.setHours(12, 0, 0, 0);
+  const stamp = date.toISOString();
+  const sample = Array.from({ length: 6 }, (_, index) => ({
+    id: 'preview-' + index, type: index === 5 ? 'income' : 'expense', amount: 1000,
+    categoryId: index === 5 ? 'salary' : 'food', subcategory: '', note: index === 5 ? '模拟收入' : '模拟支出',
+    occurredAt: stamp, createdAt: stamp, source: 'manual'
+  }));
+  const files = new DataTransfer();
+  files.items.add(new File([JSON.stringify({ transactions: sample })], 'day-preview.json', { type: 'application/json' }));
+  const input = document.querySelector('#importBackupInput');
+  input.files = files.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return date.getDate();
+})()`);
+await wait(250);
+await click('[data-action="dialog-confirm"]');
+await click('[data-action="dialog-confirm"]');
+check("当天有收入和支出时同时展示", await evaluate(`Array.from(document.querySelectorAll('.date-head span')).some(el => el.textContent.includes('收 ¥10.00') && el.textContent.includes('支 ¥50.00'))`));
+await click('[data-action="nav-stats"]');
+await click(`[data-action="open-day"][data-day="${detailDay}"]`);
+const previewRowCount = await evaluate(`document.querySelectorAll('.sheet .transaction-row').length`);
+await click('[data-action="stats-day-search"]');
+snapshot = await evaluate(`({ rows: document.querySelectorAll('.transaction-row').length, income: document.body.innerText.includes('模拟收入'), title: document.querySelector('.subpage-header h1').textContent })`);
+check("每日明细预览与完整列表", previewRowCount === 5 && snapshot.rows === 6 && snapshot.income && snapshot.title === "搜索账单", JSON.stringify({ previewRowCount, ...snapshot }));
 
 const domSummary = await evaluate(`({
   buttons: document.querySelectorAll('button').length,
@@ -213,8 +271,9 @@ const domSummary = await evaluate(`({
 console.log(JSON.stringify({ results, runtimeErrors, domSummary }, null, 2));
 
 await fs.writeFile(
-  new URL("./screenshots/qa-report.json", import.meta.url),
+  process.env.PROTOTYPE_QA_REPORT || new URL("./screenshots/qa-report.json", import.meta.url),
   JSON.stringify({ results, runtimeErrors, domSummary, checkedAt: new Date().toISOString() }, null, 2)
 );
 
 socket.close();
+if (runtimeErrors.length || results.some(item => !item.pass)) process.exitCode = 1;
