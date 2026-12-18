@@ -97,6 +97,35 @@ describe('gateway recording lifetime', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('takes a positive-sequence 0x93 after stop, including the last amount, only once', () => {
+    const { phone, upstream, stop } = capture();
+    upstream.open();
+    const partial = recognition('测试');
+    partial.writeInt32BE(12, 4);
+    upstream.emit('message', partial);
+    stop();
+    const last = recognition('测试23', true);
+    last.writeInt32BE(13, 4);
+    upstream.emit('message', last);
+    upstream.emit('message', last);
+    upstream.emit('close', 1000);
+    expect(phone.send.mock.calls.map(([message]) => JSON.parse(String(message)))).toEqual([
+      { type: 'ready' }, { type: 'partial', text: '测试' }, { type: 'final', text: '测试23' },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('refuses a positive-sequence final before the client stops', () => {
+    const { phone, upstream } = capture();
+    upstream.open();
+    const last = recognition('测试', true);
+    last.writeInt32BE(13, 4);
+    upstream.emit('message', last);
+    expect(phone.send).toHaveBeenLastCalledWith(expect.stringContaining('VOLCANO_INCOMPLETE'));
+    expect(phone.send).not.toHaveBeenCalledWith(expect.stringContaining('"type":"final"'));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each(['timeout', 'normal-close', 'empty-final'])('never promotes partial text on %s', reason => {
     const { phone, upstream, stop } = capture();
     upstream.open();

@@ -1,4 +1,4 @@
-// Exercise the compiled entry point with in-memory requests and a mock provider.
+// Exercise the compiled app on a private ephemeral port with a mock provider.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { voiceParseResponseSchema } from '@shengzhang/contracts';
@@ -12,9 +12,10 @@ Object.assign(process.env, {
 const { buildApp } = await import('../dist/app.js');
 const app = buildApp();
 try {
-  const health = await app.inject({ method: 'GET', url: '/health' });
-  assert.equal(health.statusCode, 200);
-  assert.equal(health.json().status, 'ok');
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const health = await fetch(address + '/health', { signal: AbortSignal.timeout(5000) });
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).status, 'ok');
   for (const version of ['0.3.3', '0.3.4']) {
     const policy = await app.inject({
       method: 'GET', url: '/v1/app/update-policy?platform=android&currentVersion=' + version,
