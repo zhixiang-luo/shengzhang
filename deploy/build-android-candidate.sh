@@ -35,7 +35,7 @@ apk=app/build/outputs/apk/release/app-release.apk
 "$build_tools/aapt" dump badging "$apk" > "$work/badging.txt"
 grep -F "package: name='$SHENGZHANG_LOCAL_ANDROID_PACKAGE'" "$work/badging.txt" | grep -F "versionName='$version'"
 grep -F "native-code: 'arm64-v8a'" "$work/badging.txt"
-dir="$output/$version内测/${ref:0:12}"
+dir="$output/${version}内测/${ref:0:12}"
 mkdir -p "$dir"
 file="shengzhang-$version-arm64-test.apk"
 test ! -e "$dir/$file" || { echo "Refusing to replace existing APK" >&2; exit 4; }
