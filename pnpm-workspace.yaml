@@ -50,3 +50,9 @@ verifyDepsBeforeRun: false
 # Keep Expo Router and the native workspace peer graph on the SDK React patch.
 overrides:
   react-dom: "19.3.0"
+  # Keep development and test dependencies on compatible patched releases.
+  "vitest@4.1.12>vite": "7.3.8"
+  "metro@0.87.1>ws": "7.5.16"
+  "metro-minify-terser@0.87.1>terser": "5.51.4"
+  "@babel/core@7.29.7>semver": "6.3.2"
+  "@babel/helper-compilation-targets@7.29.7>semver": "6.3.2"
