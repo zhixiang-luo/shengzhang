@@ -11,6 +11,19 @@
 - 可能的影响；
 - 建议的修复方向。
 
+## 依赖安全复核
+
+仓库有两份独立的依赖锁文件。应用、网关和共享包由根目录的 pnpm 工作区管理。宣传视频工具另用 npm，位于 `design/video/shengzhang-shotcraft`。从仓库根目录可分别检查这两份锁文件。
+
+```sh
+pnpm audit
+npm --prefix design/video/shengzhang-shotcraft audit
+```
+
+在干净的检出目录里，可用 `pnpm install --frozen-lockfile` 安装主工程，按 README 运行全量测试。视频工具可用 `npm --prefix design/video/shengzhang-shotcraft ci --ignore-scripts` 安装，再运行 `npm --prefix design/video/shengzhang-shotcraft run typecheck`。
+
+目前部分间接依赖的修复限定在具体上游版本。升级 React Native SVG、Expo 指纹工具、TypeScript ESLint 或 Remotion 时，复查各自的 `overrides`、实际解析版本和兼容性。上游已正常引入修补版本后可以移除对应覆盖。合入主分支后，再用 GitHub 的原告警编号核对修复状态。
+
 ## 项目安全边界
 
 - 密钥只允许存放在服务端环境变量或密钥管理系统中；
