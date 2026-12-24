@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "expo": "~58.1.4",
+    "expo": "~58.1.5",
     "react-native": "0.88.2"
   },
   "devDependencies": {

@@ -16,7 +16,7 @@ try {
   const health = await fetch(address + '/health', { signal: AbortSignal.timeout(5000) });
   assert.equal(health.status, 200);
   assert.equal((await health.json()).status, 'ok');
-  for (const version of ['0.3.3', '0.3.4']) {
+  for (const version of ['0.3.3', '0.3.4', '0.3.5']) {
     const policy = await app.inject({
       method: 'GET', url: '/v1/app/update-policy?platform=android&currentVersion=' + version,
     });
@@ -24,7 +24,7 @@ try {
     assert.equal(policy.json().currentVersion, version);
   }
   const legacy = { installationId: randomUUID(), transcript: '测试', categories: [] };
-  const current = { ...legacy, operationId: randomUUID() };
+  const current = { ...legacy, operationId: randomUUID(), supportsVoiceReview: true };
   const send = (payload) => app.inject({
     method: 'POST', url: '/v1/voice/parse-transcript', payload,
   });
