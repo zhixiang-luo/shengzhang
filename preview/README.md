@@ -10,4 +10,10 @@
 | --- | --- | --- |
 | ![核对语音](check-035.png) | ![本月餐饮](query-035.png) | ![最近记入](recent-035.png) |
 
+以下两张来自 Android 14 模拟器中的正式签名包，使用虚构账单。
+
+| 在搜索里查上月打车 | 在月度回顾里看分类变化 |
+| --- | --- |
+| ![支出合计](../deploy/site/assets/screens/ask-ledger.png) | ![两期交通支出对比](../deploy/site/assets/screens/monthly-change.png) |
+
 下载仓库后可直接打开 [官网](../deploy/site/index.html) 试用三组示例，无需麦克风权限。也可查看[早期设计原型](../prototype/index.html)和[视觉基线](../design/README.md)。历史原型包含尚未提供的云备份设想，当前支持本地 JSON 备份与试恢复。
