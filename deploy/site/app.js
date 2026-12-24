@@ -1,7 +1,7 @@
-const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const finePointer = window.matchMedia("(pointer: fine)").matches;
 const analyticsDisabled =
+  location.hostname !== "bigai.xin" ||
   navigator.doNotTrack === "1" ||
+  navigator.globalPrivacyControl === true ||
   window.globalPrivacyControl === true;
 const visitorStorageKey = "shengzhang.site-visitor";
 
@@ -44,7 +44,7 @@ function trackSiteEvent(name) {
           },
         ],
       }),
-    });
+    }).catch(() => undefined);
   } catch {
     // Analytics must never block the site or download.
   }
@@ -88,163 +88,42 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeMenu();
 });
 
-const revealItems = document.querySelectorAll("[data-reveal]");
-
-if ("IntersectionObserver" in window && !reduceMotion) {
-  const revealObserver = new IntersectionObserver(
-    (entries, observer) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        entry.target.classList.add("is-visible");
-        observer.unobserve(entry.target);
-      });
-    },
-    { rootMargin: "0px 0px -9%", threshold: 0.13 },
-  );
-
-  revealItems.forEach((item) => revealObserver.observe(item));
-} else {
-  revealItems.forEach((item) => item.classList.add("is-visible"));
-}
-
-const cursorGlow = document.querySelector(".cursor-glow");
-
-if (cursorGlow && finePointer && !reduceMotion) {
-  window.addEventListener(
-    "pointermove",
-    (event) => {
-      cursorGlow.style.opacity = "1";
-      cursorGlow.style.left = `${event.clientX}px`;
-      cursorGlow.style.top = `${event.clientY}px`;
-    },
-    { passive: true },
-  );
-
-  window.addEventListener("pointerleave", () => {
-    cursorGlow.style.opacity = "0";
-  });
-}
-
-const tiltTarget = document.querySelector("[data-tilt]");
-const tiltDevice = tiltTarget?.querySelector(".voice-device");
-
-if (tiltTarget && tiltDevice && finePointer && !reduceMotion) {
-  tiltTarget.addEventListener("pointermove", (event) => {
-    const bounds = tiltTarget.getBoundingClientRect();
-    const x = (event.clientX - bounds.left) / bounds.width - 0.5;
-    const y = (event.clientY - bounds.top) / bounds.height - 0.5;
-
-    tiltDevice.style.transform = `rotateY(${x * 5}deg) rotateX(${-y * 5}deg) translateY(-4px)`;
-  });
-
-  tiltTarget.addEventListener("pointerleave", () => {
-    tiltDevice.style.transform = "";
-  });
-}
-
-const tabs = Array.from(document.querySelectorAll(".feature-tab"));
-const screenImage = document.querySelector("[data-screen-image]");
-const featurePanel = document.querySelector(".feature-panel");
-const featureKicker = document.querySelector("[data-feature-kicker]");
-const featureTitle = document.querySelector("[data-feature-title]");
-const featureDescription = document.querySelector("[data-feature-description]");
-const featureStatValue = document.querySelector("[data-feature-stat-value]");
-const featureStatLabel = document.querySelector("[data-feature-stat-label]");
-
-const screenLabels = {
-  "voice-result": "声账语音记账结果页面",
-  stats: "声账月度统计页面",
-  "manual-entry": "声账手动记账页面",
-  "quick-capture": "声账付款页快捷记账确认卡",
-};
-
-function preloadScreens() {
-  Object.keys(screenLabels).forEach((screen) => {
-    const image = new Image();
-    image.src = `./assets/screens/${screen}.png`;
-  });
-}
-
-function selectTab(nextTab) {
-  if (!nextTab || nextTab.classList.contains("is-active")) return;
-
-  tabs.forEach((tab) => {
-    const isActive = tab === nextTab;
-    tab.classList.toggle("is-active", isActive);
-    tab.setAttribute("aria-selected", String(isActive));
-    tab.tabIndex = isActive ? 0 : -1;
-  });
-
-  const screen = nextTab.dataset.screen;
-  if (screenImage && screen && screenLabels[screen]) {
-    screenImage.classList.add("is-switching");
-    window.setTimeout(() => {
-      screenImage.src = `./assets/screens/${screen}.png`;
-      screenImage.alt = screenLabels[screen];
-      screenImage.classList.remove("is-switching");
-    }, reduceMotion ? 0 : 160);
+const paper = document.getElementById('paper');
+const first = paper.innerHTML;
+const demos = [
+  first,
+  '<p class="caption">搜索 · 上月 / 打车 / 支出</p><p class="said">“上个月打车，<br>一共花了多少钱？”</p><div class="wave"></div>' +
+  '<div class="lines"><div><span>去火车站</span><span>− ¥38.20</span></div><div><span>雨天回家</span><span>− ¥26.60</span></div><div><span>去公司</span><span>− ¥21.80</span></div></div>' +
+  '<div class="sum"><span>匹配 3 笔</span><b>¥86.60</b></div>',
+  '<p class="caption">核对语音 · 暂未入账</p><p class="said">“早餐十二元，<br>地铁三元。”</p><div class="wave"></div>' +
+  '<div class="lines"><div><span>早餐</span><span>听到「十二元」</span></div><div><span>整理结果</span><span>¥120.00 ？</span></div><div><span>地铁</span><span>− ¥3.00</span></div></div>' +
+  '<div class="sum"><span>请核对金额</span><button class="textLink" id="correct">填入 ¥12.00</button></div>',
+];
+const demoTabs = document.querySelectorAll('[data-page]');
+function show(index) {
+  paper.innerHTML = demos[index];
+  document.getElementById('page').textContent = '0' + (index + 1);
+  demoTabs.forEach(button => button.setAttribute('aria-pressed', String(Number(button.dataset.page) === index)));
+  const wave = paper.querySelector('.wave');
+  wave.setAttribute('aria-hidden','true');
+  for (let i = 0; i < 60; i++) {
+    const bar = document.createElement('i');
+    bar.style.height = 4 + Math.round(28 * Math.abs(Math.cos(i * 1.73) * Math.sin(i * .34 + index))) + 'px';
+    wave.append(bar);
   }
-
-  featureKicker.textContent = nextTab.dataset.kicker;
-  featureTitle.textContent = nextTab.dataset.title;
-  featureDescription.textContent = nextTab.dataset.description;
-  featureStatValue.textContent = nextTab.dataset.statValue;
-  featureStatLabel.textContent = nextTab.dataset.statLabel;
-
-  featurePanel.classList.remove("is-changing");
-  void featurePanel.offsetWidth;
-  featurePanel.classList.add("is-changing");
-}
-
-tabs.forEach((tab, index) => {
-  tab.tabIndex = tab.classList.contains("is-active") ? 0 : -1;
-  tab.addEventListener("click", () => selectTab(tab));
-  tab.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const direction = event.key === "ArrowRight" ? 1 : -1;
-    const nextIndex = (index + direction + tabs.length) % tabs.length;
-    tabs[nextIndex].focus();
-    selectTab(tabs[nextIndex]);
+  document.getElementById('correct')?.addEventListener('click', () => {
+    paper.querySelector('.caption').textContent = '金额已修正 · 演示完成';
+    paper.querySelector('.lines').innerHTML = '<div><span>早餐</span><span>− ¥12.00</span></div><div><span>地铁</span><span>− ¥3.00</span></div><div><span>虚构账单，不会保存</span></div>';
+    paper.querySelector('.sum').innerHTML = '<span>核对后合计</span><b>¥15.00</b>';
   });
-});
-
-preloadScreens();
-
-const transcript = document.querySelector("[data-transcript]");
-const demoEntries = Array.from(document.querySelectorAll("[data-demo-entry]"));
-
-function wait(duration) {
-  return new Promise((resolve) => window.setTimeout(resolve, duration));
 }
-
-async function runVoiceDemo() {
-  if (!transcript || reduceMotion) return;
-
-  const phrase = "午饭 25，咖啡 18";
-
-  while (true) {
-    demoEntries.forEach((entry) => entry.classList.add("is-hidden"));
-    await wait(950);
-
-    transcript.textContent = "";
-    for (const character of phrase) {
-      transcript.textContent += character;
-      await wait(character === "，" ? 240 : 95);
-    }
-
-    await wait(550);
-    demoEntries.forEach((entry, index) => {
-      window.setTimeout(() => entry.classList.remove("is-hidden"), index * 180);
-    });
-    await wait(3400);
-
-    transcript.textContent = "已记好 2 笔";
-    await wait(1000);
-  }
-}
-
-window.setTimeout(runVoiceDemo, 1800);
-
-const year = document.querySelector("[data-year]");
-if (year) year.textContent = String(new Date().getFullYear());
+show(0);
+demoTabs.forEach(button => button.addEventListener('click', () => show(Number(button.dataset.page))));
+document.querySelector('[data-try]').addEventListener('click', () => show(1));
+const steps = document.querySelectorAll('[data-screen]');
+steps.forEach(button => button.addEventListener('click', () => {
+  const img = document.getElementById('screen');
+  img.alt = button.querySelector('strong').textContent + '界面示例';
+  img.src = './assets/screens/' + button.dataset.screen + '.png';
+  steps.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+}));

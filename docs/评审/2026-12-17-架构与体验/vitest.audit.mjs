@@ -8,5 +8,5 @@ export default {
       { find: /^\.\.\/\.\.\/(db\/(categoryRepository|DatabaseProvider)|services\/(voiceApi|analytics)|stores\/voiceResultStore)$/, replacement: doubles },
     ],
   },
-  test: { globals: true, include: ['**/voice.probe.test.mjs'], environment: 'node' },
+  test: { globals: true, exclude: ['**/node_modules/**', '**/测试包/**'], include: ['**/voice.probe.test.mjs'], environment: 'node' },
 };

@@ -1,5 +1,9 @@
 # 声账技术架构
 
+## 0.3.5 · 当前行为
+
+**ADR-007 · 保留 Expo 与 SQLite，拆分语音会话和展示层。** VoiceSessionProvider 统一协调识别、核对、重试和撤销。服务端与客户端共享 `@shengzhang/domain/voice-evidence`。Android 快捷写入和 JS 写入均识别重复、已变更和已删除记录。搜索沿用同一筛选条件执行分页与全量汇总，JSON v1 在隔离内存库中试恢复。保持 SQLite v3。移除闲置的本地 OCR 依赖，保留用户主动触发的云端快捷识别。原生变更通过完整安装包交付。
+
 ## 1. 文档信息
 
 - 状态：MVP 技术基线（含 0.3.3 云端原页面浮层反馈修复，发布状态见 HANDOFF）
@@ -610,3 +614,9 @@ GitHub
 9. Android 付款页快捷记账：原生磁贴与无障碍模块、文本/OCR 解析、确认卡、SQLite v3、原生 APK 构建和 Android 11+ 真机验收。
 
 任何阶段都必须保持 `pnpm typecheck` 和 `pnpm test` 通过。
+
+## Android 0.3.4 兼容更新（2026-12-21）
+
+- DatabaseProvider 内唯一的 VoiceResultSheet 对接语音结果。createVoiceBatch 在立即事务内按 requestId 查批次，用索引、有效状态和字段核对重放请求，返回 inserted 和 transactionIds。只对新写入上报保存，旧批次不能通过重放撤销。前台页面聚焦期间注册刷新回调。
+- 月度回顾与统计共用领域函数 monthExpenseMetrics。对比截止日和可空的分享分类占比是本地派生字段，不进入 HTTP、SQLite 或备份。仍使用 SQLite v3、JSON v1 和现有事件白名单。
+- 匿名偏好按修改顺序写入，旧读取结果不能覆盖新选择。等待安装标识期间用户更改偏好会使该次事件失效。

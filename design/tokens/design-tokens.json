@@ -45,6 +45,8 @@
     },
     "size": {
       "caption": 11,
+      "helper": 12,
+      "compactMonth": 17,
       "label": 13,
       "body": 15,
       "bodyLarge": 17,

@@ -99,6 +99,29 @@ let snapshot = await evaluate(`({
 check("首页加载与演示数据", snapshot.nav && snapshot.overview && snapshot.rows >= 8, JSON.stringify(snapshot));
 check("首页无横向溢出", snapshot.overflow <= 1, `overflow=${snapshot.overflow}`);
 
+await click('[data-action="month-prev"]');
+const oldMonth = await evaluate("document.querySelector('.month-switcher strong').textContent");
+await click('.bottom-nav [data-action="nav-stats"]');
+check("切换统计保留月份", oldMonth === await evaluate("document.querySelector('.month-switcher strong').textContent"));
+await click('[data-action="month-current"]');
+await click('[data-action="toggle-days"]');
+check("按日查账提供整行入口", await evaluate("!!document.querySelector('.stats-card [data-action=stats-day-search]')"));
+await click('.stats-card [data-action="stats-day-search"]');
+check("按日查看账单", await evaluate("!!document.querySelector('.transaction-row')"));
+await click('[data-action="go-back"]');
+await click('[data-action="nav-ledger"]');
+await click('[data-action="ledger-search"]');
+await click('[data-preset="近7天"]');
+check("选择近七天", await evaluate("document.querySelector('.preset-row .active')?.textContent === '近7天'"));
+await click('[data-preset="近7天"]');
+check("重复点选清除日期", await evaluate("!document.querySelector('.preset-row .active') && document.querySelector('.section-heading').textContent.includes('全部日期')"));
+await click('[data-action="go-back"]');
+await click('[data-action="nav-settings"]');
+check("设置保留数据安全，移除未开放入口", await evaluate("!!document.querySelector('[data-action=open-export]') && !document.querySelector('[data-action=nav-account],[data-action=nav-backup]')"));
+await click('[data-action="toggle-analytics"]');
+check("关闭匿名使用统计", await evaluate("document.querySelector('[data-action=toggle-analytics] [role=switch]')?.getAttribute('aria-checked') === 'false'"));
+await scenario("home");
+
 const beforeVoice = await evaluate(`document.querySelectorAll('.transaction-row').length`);
 await click('[data-action="open-voice"]');
 snapshot = await evaluate(`({

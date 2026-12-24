@@ -1,7 +1,14 @@
 # 声账官网
 
-日期：2026-11-14
-状态：首版已上线；2026-11-14 增加付款页快捷记账特性并发布 0.3.3 (41)，公开下载已切到 0.3.3
+## Android 0.3.5
+
+新版提供三组可切换的小票示例，分别演示一句话多笔、查账合计与金额核对。演示仅操作静态样例，不请求麦克风，不写真实账本。页面保留 Android 付款页快捷说明、备案、隐私、开源和下载入口，提供旧版备份和覆盖安装步骤。官网展示与[GitHub 说明](./发布/0.3.5.md)使用相同版本。
+
+公开下载与 App 更新策略使用同一个版本化链接。实际地址以 `deploy/site/index.html` 和线上更新策略为准。站点仅在正式官网域名上发送访问事件，尊重 DNT 与 GPC。上线前在 320、390、430、768、960、1200、1440 像素视口检查菜单、示例、截图、折叠说明和下载链接。
+
+## 旧版设计和历史记录
+
+以下记录对应 0.3.4 及以前。
 
 ## 1. 目标
 
@@ -68,7 +75,7 @@
 当前下载入口：
 
 - 正式官网：`https://bigai.xin/shengzhang/`；
-- Android 正式版：`https://bigai.xin/shengzhang/downloads/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3`；
+- Android 正式版：`https://download.bigai.xin/releases/shengzhang-0.3.4-preview.apk?download=latest&version=0.3.4`；
 - 全量版本索引：GitHub Releases；
 - 源码：`https://github.com/zhixiang-luo/shengzhang`。
 
@@ -77,6 +84,14 @@
 2026-11-06 已发布 GitHub Pre-release `v0.2.1-preview.1`，并附完整 APK。Release 使用面向用户的更新标题，Tag、版本号和安装包校验值保留在发布说明中，便于追溯而不把版本号扩散到官网主界面。
 
 ## 6. 部署
+
+2026-12-21 官网下载区已改用用户能直接感知的变化，提示 Android 11 起、保留旧应用覆盖安装和升级前验证本机备份。官网明确当前没有云备份。访问统计失败时不影响页面交互。下载和版本策略仍使用下述 CDN 地址。
+
+### 6.1 0.3.4 上线记录（2026-12-20）
+
+官网静态页已切换到 Android `0.3.4`，按钮和 API 更新策略当前统一指向 OSS/CDN 直链
+`https://download.bigai.xin/releases/shengzhang-0.3.4-preview.apk?download=latest&version=0.3.4`。
+本次通过已登录的阿里云主账号控制台完成对象上传，发布 RAM 用户仍处于停用状态。CDN 返回 `206` Range 响应，完整对象大小为 `156,175,713` 字节，响应包含 `Content-Disposition: attachment`。
 
 生产静态目录为 `/opt/shengzhang/site`。Nginx 配置见 `deploy/nginx/shengzhang-test.conf`。
 
@@ -90,7 +105,7 @@ python3 -m http.server 4174 -d deploy/site
 
 HTTPS 使用 Let’s Encrypt 证书，SAN 覆盖 `bigai.xin`、`www.bigai.xin`，有效期至 2027-01-26。`certbot.timer` 自动续期已通过 dry-run；阿里云安全组与 Ubuntu UFW 均已放行 443/TCP。官网 footer 展示 `京ICP备2026073107号` 并链接工信部备案系统。
 
-0.3.3(41) 已完成微信、支付宝真机回归并发布。当前正式安装包为 `0.3.3 (41)`，大小 155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。官网和更新接口使用阿里云 OSS + CDN：
+以下为历史 0.3.3 记录。当时完成微信、支付宝真机回归并发布的安装包为 `0.3.3 (41)`，大小 155,851,496 字节，SHA-256 为 `4c84fd68003048b12c634a43f8b47eec13dc0087c76c4ab8db320657eb495c3b`。官网和更新接口使用阿里云 OSS + CDN：
 
 `https://download.bigai.xin/releases/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3`
 

@@ -9,6 +9,7 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 BADGING = "package: name='com.shengzhang.ledger' versionCode='41' versionName='0.3.3'"
 CERT = f"Signer #1 certificate SHA-256 digest: {release.RELEASE_CERT}"
+V2_CERT = f"V2 Signer: certificate SHA-256 digest: {release.RELEASE_CERT}"
 MANIFEST = r'android:value="{\"expo-channel-name\":\"production\"}"'
 
 
@@ -19,6 +20,9 @@ class ReleaseIdentityTests(unittest.TestCase):
 
     def test_accepts_release(self):
         self.check()
+
+    def test_accepts_current_build_tools_certificate_format(self):
+        self.check(certificate=V2_CERT)
 
     def test_blocks_wrong_apk_before_upload(self):
         for badging in [BADGING.replace("ledger", "ledger.rc034"), BADGING.replace("0.3.3", "0.3.4"),

@@ -2,6 +2,8 @@
 
 ## 开始阅读
 
+先看 [0.3.5 安装与使用说明](./发布/0.3.5.md) 和 [新版交互示例](../deploy/site/index.html#demo)。
+
 1. [项目上下文](./00-project-context.md)
 2. [当前交接](./HANDOFF.md)
 3. [产品需求](./01-prd.md)
@@ -60,6 +62,7 @@
 - [0.3.3 快捷记账真机闭环与发布前检查](./44-quick-accounting-device-verification.md)
 
 ## 决策与交接
+
 
 - [2026 年 12 月 17 日架构与体验评审](./评审/2026-12-17-架构与体验/评审报告.md)
 - [架构决策记录](./16-decision-log.md)

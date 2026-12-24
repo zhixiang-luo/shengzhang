@@ -83,7 +83,11 @@ def validate_release_identity(path: Path, version: str) -> None:
     if package[3] != version:
         raise UploadError(f"APK 版本 {package[3]} 与上传版本 {version} 不一致")
     signing = android_tool("apksigner", "verify", "--print-certs", str(path))
-    certificates = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)$", signing, re.M)
+    certificates = re.findall(
+        r"^(?:Signer #\d+|V\d+(?:\.\d+)? Signer:) certificate SHA-256 digest: ([a-fA-F0-9]+)$",
+        signing,
+        re.M,
+    )
     if [item.lower() for item in certificates] != [RELEASE_CERT]:
         raise UploadError("APK 签名证书与正式版不一致")
     manifest = android_tool("aapt", "dump", "xmltree", str(path), "AndroidManifest.xml")
@@ -248,6 +252,7 @@ def upload_object(
     content_md5: str,
     access_key_id: str,
     access_key_secret: str,
+    content_disposition: str,
 ) -> str:
     resource = f"/{BUCKET}/{object_name}"
     content_type = "application/vnd.android.package-archive"
@@ -265,6 +270,7 @@ def upload_object(
             "Content-Type": content_type,
             "Content-MD5": content_md5,
             "Content-Length": str(size),
+            "Content-Disposition": content_disposition,
         },
     )
 
@@ -368,6 +374,7 @@ def main() -> int:
             base64.b64encode(bytes.fromhex(md5_hex)).decode("ascii"),
             access_key_id,
             access_key_secret,
+            f'attachment; filename="shengzhang-{args.version}.apk"',
         )
         if remote_etag.lower() != md5_hex:
             raise UploadError(

@@ -22,7 +22,7 @@ export const getVoiceStreamUrl = async () => 'local-fake';
 export const createVoiceOperationId = () => 'synthetic-operation';
 export const parseVoiceTranscript = async transcript => {
   log.push('parse');
-  return { requestId: 'synthetic', transcript, entries: [{ categoryPath: ['餐饮'], amountMinor: 2000 }], latencyMs: 12 };
+  return { requestId: 'synthetic', transcript, entries: [{ type: 'expense', categoryPath: ['餐饮'], amountMinor: 2000 }], latencyMs: 12 };
 };
 export const useVoiceResultStore = { getState: () => ({ setResult: () => log.push('result:ready') }) };
 export class WebSocketServer extends EventEmitter {}

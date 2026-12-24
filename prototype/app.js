@@ -214,6 +214,8 @@
     selectedMonth: currentMonth,
     filter: { type: "all", category: "all" },
     statsDetail: null,
+    showDays: false,
+    analyticsEnabled: true,
     user: {
       loggedIn: false,
       nickname: "小满",
@@ -248,6 +250,9 @@
     state.categories = allCategories.map((category) => ({ ...category, subs: [...category.subs], archived: false, hidden: false, custom: false }));
     state.transactions = [];
     state.selectedMonth = currentMonth;
+    state.statsDetail = null;
+    state.showDays = false;
+    state.analyticsEnabled = true;
     state.filter = { type: "all", category: "all" };
     state.user = { loggedIn: false, nickname: "小满", backupEnabled: false, lastBackup: null };
     state.settings = { autoPost: true, voiceTips: true };
@@ -380,6 +385,7 @@
       <div class="month-switcher">
         <button type="button" data-action="month-prev" aria-label="上个月">${icon("back", 18, 2)}</button>
         <strong>${monthLabel(state.selectedMonth)}</strong>
+        ${isSameMonth(now, state.selectedMonth) ? '' : '<button type="button" class="month-current" data-action="month-current">回到本月</button>'}
         <button type="button" data-action="month-next" aria-label="下个月">${icon("right", 18, 2)}</button>
       </div>
     `;
@@ -398,13 +404,13 @@
     return `
       <section class="overview-card">
         <div class="overview-top">
-          <span>本月支出</span>
-          <button type="button" data-action="nav-stats" aria-label="查看本月统计">${icon("chart", 17, 1.9)}</button>
+          <span>${isSameMonth(now, state.selectedMonth) ? '本月' : monthLabel(state.selectedMonth)}支出</span>
+          <button type="button" data-action="nav-stats" aria-label="查看所选月统计">${icon("chart", 17, 1.9)}</button>
         </div>
         <div class="overview-amount"><span class="currency">¥</span>${money(summary.expense)}</div>
         <div class="overview-bottom">
-          <div class="overview-stat"><span>本月收入</span><strong>¥ ${money(summary.income)}</strong></div>
-          <div class="overview-stat"><span>本月结余</span><strong>¥ ${money(balance)}</strong></div>
+          <div class="overview-stat"><span>收入</span><strong>¥ ${money(summary.income)}</strong></div>
+          <div class="overview-stat"><span>结余</span><strong>¥ ${money(balance)}</strong></div>
         </div>
       </section>
       <button class="today-card" type="button" data-action="open-today">
@@ -472,8 +478,9 @@
             <h1>我的账本</h1>
           </div>
           <div class="header-actions">
+            <button class="icon-button" type="button" data-action="ledger-search" aria-label="搜索账单">${icon("search",18,2)}</button>
             <button class="icon-button tinted" type="button" data-action="open-filter" aria-label="筛选账单" style="${filterActive ? "color:var(--accent-deep)" : ""}">${icon("filter", 18, 1.9)}</button>
-            <button class="avatar-button" type="button" data-action="nav-settings" aria-label="打开设置">${state.user.loggedIn ? "满" : "游"}</button>
+            <button class="avatar-button" type="button" data-action="nav-settings" aria-label="打开设置">${icon("settings", 18, 2)}</button>
           </div>
         </header>
         ${monthSwitcher()}
@@ -563,8 +570,21 @@
       })
       .join(", ");
     const activeDays = daily.filter((amount) => amount > 0).length;
-    const average = activeDays ? Math.round(summary.expense / activeDays) : 0;
-    const maxIndex = daily.indexOf(Math.max(...daily));
+    const current = isSameMonth(now, state.selectedMonth);
+    const days = current ? now.getDate() : daily.length;
+    const previous = new Date(state.selectedMonth.getFullYear(), state.selectedMonth.getMonth() - 1, 1);
+    const through = current ? Math.min(new Date(previous.getFullYear(), previous.getMonth() + 1, 0).getDate(), days) : 31;
+    const expenseTo = end => daily.slice(0, end).reduce((sum, item) => sum + item, 0);
+    const base = totals(state.transactions.filter(row => isSameMonth(row.occurredAt, previous) && new Date(row.occurredAt).getDate() <= through)).expense;
+    const period = current ? "上月同期" : "上月";
+    const delta = base ? Math.round(100 * (expenseTo(through) - base) / base) : null;
+    const comparison = delta === null ? period + "无支出" : "较" + period + (delta === 0 ? "持平" : (delta > 0 ? " +" : " ") + delta + "%");
+    const average = Math.round(expenseTo(days) / days);
+    const maxIndex = daily.lastIndexOf(Math.max(...daily));
+    const dated = groupedTransactions(transactions).map(group => {
+      const date = new Date(group[0].occurredAt).getDate();
+      return `<button type="button" class="settings-row" data-action="stats-day-search" data-day="${date}"><strong>${date} 日</strong><span class="settings-main">${dailyLabel(group)}</span>›</button>`;
+    });
     return `
       <section class="screen">
         <header class="app-header">
@@ -572,33 +592,32 @@
             <div class="eyebrow">${monthLabel(state.selectedMonth)}</div>
             <h1>读懂每一笔</h1>
           </div>
-          <button class="avatar-button" type="button" data-action="nav-settings" aria-label="打开设置">${state.user.loggedIn ? "满" : "游"}</button>
+          <button class="avatar-button" type="button" data-action="nav-settings" aria-label="打开设置">${icon("settings", 18, 2)}</button>
         </header>
-        <div class="period-tabs">
-          <button class="active" type="button">月度</button>
-          <button type="button" data-action="year-soon">年度 · 即将上线</button>
-        </div>
         ${monthSwitcher()}
         <section class="stats-card">
           <div class="stats-card-head">
-            <div><h2>本月支出</h2><p>${transactions.filter((transaction) => transaction.type === "expense").length} 笔消费 · ${activeDays} 个记账日</p></div>
-            <span class="trend-pill">${icon("trend", 10, 2)} 较上月 -12.4%</span>
+            <div><h2>${current ? "本月" : monthLabel(state.selectedMonth)}支出</h2><p>${transactions.filter((transaction) => transaction.type === "expense").length} 笔消费 · ${activeDays} 个记账日</p></div>
+            <span class="trend-pill">${comparison}</span>
           </div>
           <div style="margin-top:17px;font-size:31px;font-weight:680;letter-spacing:-.045em">¥ ${money(summary.expense)}</div>
-          <div class="daily-chart" aria-label="每日支出柱状图">
+          <div class="section-heading"><h2>${state.showDays ? "每日收支" : "每日支出"}</h2>
+            <button type="button" class="text-button" data-action="toggle-days">${state.showDays ? "看图表" : "按日查账"}</button>
+          </div>
+          ${state.showDays ? dated.join("") || '<p class="caption">该月没有账单</p>' : `<div class="daily-chart" aria-label="每日支出柱状图">
             <span class="chart-grid-line top"></span>
             <span class="chart-grid-line mid"></span>
             ${daily
               .map(
                 (amount, index) => `
                   <button class="chart-bar-wrap ${index + 1 === now.getDate() && state.selectedMonth.getMonth() === now.getMonth() ? "today" : ""}" type="button" data-action="open-day" data-day="${index + 1}" title="${index + 1}日：¥${money(amount)}" aria-label="${index + 1}日支出${money(amount)}元">
-                    <span class="chart-bar" style="height:${Math.max(amount ? 5 : 3, (amount / maxDaily) * 101)}px"></span>
+                    <span class="chart-bar" style="${!amount && transactions.some(item => item.type === 'income' && new Date(item.occurredAt).getDate() === index+1) ? 'background:var(--green);' : ''}height:${Math.max(amount ? 5 : 3, (amount / maxDaily) * 101)}px"></span>
                     ${[1, 5, 10, 15, 20, 25, 30].includes(index + 1) || index === daily.length - 1 ? `<span class="chart-day">${index + 1}</span>` : ""}
                   </button>
                 `
               )
               .join("")}
-          </div>
+          </div>`}
           <div class="stats-totals">
             <div class="mini-total"><span>收入</span><strong>¥ ${money(summary.income)}</strong></div>
             <div class="mini-total"><span>日均支出</span><strong>¥ ${money(average)}</strong></div>
@@ -644,8 +663,8 @@
           </div>
         </section>
         <div class="stats-totals">
-          <div class="mini-total"><span>最大支出日</span><strong>${maxDaily > 1 ? `${maxIndex + 1} 日` : "暂无"}</strong></div>
-          <div class="mini-total"><span>本月结余</span><strong>¥ ${money(summary.income - summary.expense)}</strong></div>
+          <div class="mini-total"><span>最大支出日</span><strong>${daily[maxIndex] > 0 ? `${maxIndex + 1} 日` : "暂无"}</strong></div>
+          <div class="mini-total"><span>结余</span><strong>¥ ${money(summary.income - summary.expense)}</strong></div>
         </div>
       </section>
       ${renderBottomNav("stats")}
@@ -663,14 +682,26 @@
   }
 
   function renderStatsSearch() {
-    const { categoryId, subcategory, day } = state.statsDetail;
-    const transactions = monthTransactions();
-    const rows = day
-      ? transactions.filter((entry) => new Date(entry.occurredAt).getDate() === day)
-      : transactions.filter((entry) => entry.type === 'expense' && entry.categoryId === categoryId && (entry.subcategory || '') === subcategory);
-    const title = day ? '搜索结果' : subcategory ? `${subcategory}明细` : `${getCategory(categoryId).name} · 未细分`;
-    const period = `${monthLabel(state.selectedMonth)}${day ? `${day}日` : ''}`;
-    return `<section class="screen"><header class="subpage-header"><button class="icon-button" type="button" data-action="go-back" aria-label="返回统计">${icon('back', 22, 2)}</button><h1>搜索账单</h1></header><div class="section-heading"><h2>${esc(title)}</h2><span>${period} · ${rows.length} 笔</span></div><div class="transaction-list">${rows.map(renderTransactionRow).join('')}</div></section>`;
+    const { categoryId, subcategory, day, preset } = state.statsDetail;
+    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (preset === "近7天" ? 6 : 0));
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const rows = state.transactions.filter(entry => {
+      if (categoryId && (entry.type !== "expense" || entry.categoryId !== categoryId || (entry.subcategory || "") !== subcategory)) return false;
+      const date = new Date(entry.occurredAt);
+      if (preset === "本月" || preset === "上月") return isSameMonth(date, preset === "本月" ? now : lastMonth);
+      if (preset) return date >= start && date < end;
+      if (day || categoryId) return isSameMonth(date, state.selectedMonth) && (!day || date.getDate() === day);
+      return true;
+    }).sort((a,b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+    const title = !categoryId ? "搜索结果" : subcategory ? `${subcategory}明细` : `${getCategory(categoryId).name} · 未细分`;
+    const period = preset || (categoryId || day ? monthLabel(state.selectedMonth) + (day ? day + "日" : "") : "全部日期");
+    return `<section class="screen no-nav">
+      <header class="subpage-header"><button class="icon-button" type="button" data-action="go-back" aria-label="返回">${icon('back', 22, 2)}</button><h1>搜索账单</h1><span class="header-spacer"></span></header>
+      <div class="preset-row">${["今天","近7天","本月","上月"].map(label => `<button type="button" class="filter-chip ${preset === label ? 'active' : ''}" data-action="date-preset" data-preset="${label}" aria-pressed="${preset === label}">${label}</button>`).join("")}</div>
+      <div class="section-heading"><h2>${esc(title)}</h2><span>${period} · ${rows.length} 笔</span></div>
+      <div class="transaction-list">${rows.map(renderTransactionRow).join('') || '<p class="caption">没有找到这组条件，试试其他日期。</p>'}</div>
+    </section>`;
   }
 
   function settingsRow({ action, iconName, title, subtitle, value, toggle, danger = false }) {
@@ -686,11 +717,6 @@
   }
 
   function renderSettings() {
-    const backupText = state.user.loggedIn
-      ? state.user.lastBackup
-        ? `最近备份 ${formatDateTime(state.user.lastBackup)}`
-        : "已登录，等待首次备份"
-      : "游客模式 · 数据仅保存在本机";
     return `
       <section class="screen no-nav">
         <header class="subpage-header">
@@ -698,33 +724,18 @@
           <h1>设置</h1>
           <span class="header-spacer"></span>
         </header>
-        <div class="profile-card">
-          <span class="profile-avatar"><img src="assets/pig.svg" alt=""></span>
-          <span class="profile-copy">
-            <strong>${state.user.loggedIn ? `微信用户 · ${state.user.nickname}` : "游客账本"}</strong>
-            <span>${backupText}</span>
-          </span>
-          <button class="btn" type="button" data-action="${state.user.loggedIn ? "nav-account" : "open-login"}">${state.user.loggedIn ? "管理" : "登录"}</button>
-        </div>
-        <div class="settings-group-title">记账偏好</div>
+        <div class="settings-group-title">本机账本 · ${state.transactions.length} 笔</div>
         <div class="settings-group">
-          ${settingsRow({ action: "nav-categories", iconName: "grid", title: "分类管理", subtitle: "两级分类 · 排序、隐藏与归档" })}
-          ${settingsRow({ action: "toggle-auto-post", iconName: "sparkle", title: "语音自动入账", subtitle: state.settings.autoPost ? "识别后直接记账，8 秒内可撤销" : "识别后先确认，再保存账单", toggle: state.settings.autoPost })}
-          ${settingsRow({ action: "nav-privacy", iconName: "shield", title: "隐私与权限", subtitle: "录音、数据与本地存储" })}
+          ${settingsRow({ action: "nav-categories", iconName: "grid", title: "分类管理", subtitle: "新增、改名、隐藏" })}
+          ${settingsRow({ action: "open-export", iconName: "download", title: "数据安全", subtitle: "JSON 备份、验证、恢复与 CSV 导出" })}
         </div>
-        <div class="settings-group-title">数据</div>
+        <p class="caption">账本只保存在本机。换机或卸载前，请先导出并验证 JSON 备份。</p>
+        <div class="settings-group-title">隐私</div>
         <div class="settings-group">
-          ${settingsRow({ action: "nav-account", iconName: "user", title: "账号与微信登录", subtitle: state.user.loggedIn ? "已登录" : "登录后可开启云备份", value: state.user.loggedIn ? "已连接" : "未登录" })}
-          ${settingsRow({ action: "nav-backup", iconName: "cloud", title: "云备份", subtitle: state.user.loggedIn ? "非实时同步 · 可换机恢复" : "登录微信后开启", value: state.user.backupEnabled ? "已开启" : "未开启" })}
-          ${settingsRow({ action: "open-export", iconName: "download", title: "导出与恢复", subtitle: "JSON 完整备份 / CSV 表格 / 本地恢复" })}
+          ${settingsRow({ action: "toggle-analytics", iconName: "shield", title: "匿名使用统计", subtitle: "关闭不影响记账。此处为本地演示。", toggle: state.analyticsEnabled })}
+          ${settingsRow({ action: "open-about", iconName: "info", title: "关于声账", value: "0.3.4" })}
         </div>
-        <div class="settings-group-title">其他</div>
-        <div class="settings-group">
-          ${settingsRow({ action: "toggle-voice-tips", iconName: "message", title: "语音示例提示", subtitle: "首次录音时展示可说的例子", toggle: state.settings.voiceTips })}
-          ${settingsRow({ action: "open-about", iconName: "info", title: "关于声账", value: "v0.1" })}
-          ${settingsRow({ action: "delete-all", iconName: "trash", title: "永久删除账本", danger: true })}
-        </div>
-        <p class="caption" style="margin:22px 4px 0;text-align:center">声账 v0.1 · 说一句，就记好。</p>
+        <p class="caption">说一句，就记好。</p>
       </section>
     `;
   }
@@ -1437,7 +1448,7 @@
             <p class="caption" style="margin:7px 0 0">说一句，就记好。</p>
           </div>
           <div class="detail-rows" style="margin-top:19px">
-            <div class="detail-row"><span>原型版本</span><strong>v0.1 · 2026.10</strong></div>
+            <div class="detail-row"><span>原型版本</span><strong>0.3.4 · 交互演示</strong></div>
             <div class="detail-row"><span>产品定位</span><strong>一句话语音记账</strong></div>
             <div class="detail-row"><span>数据策略</span><strong>本地优先 · 最小化云端</strong></div>
           </div>
@@ -2153,6 +2164,8 @@
   }
 
   function applyScenario(id) {
+    state.showDays = false;
+    state.statsDetail = null;
     setContentBase();
     switch (id) {
       case "onboarding":
@@ -2303,6 +2316,27 @@
     const action = actionTarget.dataset.action;
 
     switch (action) {
+      case "ledger-search":
+        state.statsDetail = {};
+        navigate("stats-search");
+        break;
+      case "date-preset":
+        state.statsDetail.preset = state.statsDetail.preset === actionTarget.dataset.preset ? null : actionTarget.dataset.preset;
+        state.statsDetail.day = null;
+        renderApp();
+        break;
+      case "toggle-days":
+        state.showDays = !state.showDays;
+        renderApp();
+        break;
+      case "month-current":
+        state.selectedMonth = currentMonth;
+        renderApp();
+        break;
+      case "toggle-analytics":
+        state.analyticsEnabled = !state.analyticsEnabled;
+        renderApp();
+        break;
       case "stats-search":
         state.statsDetail = { categoryId: actionTarget.dataset.category, subcategory: actionTarget.dataset.sub };
         navigate('stats-search');
@@ -2334,6 +2368,7 @@
         renderApp();
         break;
       case "nav-stats":
+        if (state.screen !== "stats") state.showDays = false;
         state.screen = "stats";
         state.stack = ["ledger"];
         renderApp();
@@ -2456,6 +2491,7 @@
         toast("筛选条件已清空", "filter");
         break;
       case "open-today":
+        state.selectedMonth = currentMonth;
         state.modal = { type: "day", day: now.getDate() };
         renderApp();
         break;

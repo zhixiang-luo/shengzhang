@@ -664,8 +664,8 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  height: 38px;
+  gap: 3px;
+  height: 44px;
   margin-bottom: 10px;
 }
 
@@ -686,6 +686,26 @@ a {
   min-width: 105px;
   font-size: 14px;
   text-align: center;
+}
+
+.month-switcher button.month-current {
+  order: 1;
+  width: auto;
+  padding-inline: 5px;
+  color: var(--accent-deep);
+  font-size: 12px;
+}
+
+.preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.preset-row .filter-chip {
+  min-height: 44px;
+  padding-inline: 3px;
+  font-size: 12px;
 }
 
 .overview-card {
@@ -1910,8 +1930,8 @@ a {
   padding: 6px 9px;
   border-radius: 999px;
   background: var(--green-soft);
-  color: #648d72;
-  font-size: 9px;
+  color: var(--green);
+  font-size: 11px;
   font-weight: 670;
 }
 

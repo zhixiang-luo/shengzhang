@@ -723,4 +723,59 @@ API 在上一版生产产物副本上叠加本次诊断文件。隔离验证覆�
 
 ## 32. 0.3.4 内测准备（2026-12-18）
 
-[本次发布记录](./发布/0.3.4.md)包含源码、安装包校验、兼容范围和回退步骤。公开版保持 0.3.3。API 未配置环境变量时，Android 推荐版本从旧的 0.2.1 校正为与下载链接一致的 0.3.3。候选版本号不触发正式更新提示。
+[本次发布记录](./发布/0.3.4.md)包含源码、安装包校验、兼容范围和回退步骤。这一节记录 12 月 18 日的候选快照，最终公开状态见第 33 节。API 未配置环境变量时的推荐版本随后更新为 0.3.4。
+
+## 33. Android `0.3.4` 正式发布（2026-12-20）
+
+0.3.4 已完成正式 APK、API、官网和更新策略上线。用户明确要求直接上线，本轮保留真实 Android 设备验收、覆盖升级和弱网矩阵未完成的边界。
+
+| 项目 | 发布记录 |
+| --- | --- |
+| APK | `com.shengzhang.ledger`，`0.3.4 (44)`，production |
+| APK SHA-256 | `aaee40257340965328be4266a1f798504baadf82a80c8b369f9537fcbe014b60` |
+| APK 大小 | `156175713` 字节 |
+| GitHub Release | `https://github.com/zhixiang-luo/shengzhang/releases/tag/v0.3.4` |
+| 正式附件 | `shengzhang-production-0.3.4.apk`，状态 `uploaded` |
+| API current | `/opt/shengzhang/releases/20261218-034-rc-0c5de976d3` |
+| API 回滚 | `/opt/shengzhang/releases/previous-before-034` |
+| 官网 | `https://bigai.xin/shengzhang/` |
+
+公网验收结果如下。
+
+- `https://bigai.xin/health` 返回 200。
+- Android `0.3.3` 返回 `optional`，Android `0.3.4` 返回 `none`，minimum 仍为 `0.1.4`。
+- 官网按钮和 API `downloadUrl` 均指向实际 GitHub 附件名 `shengzhang-production-0.3.4.apk`。
+- GitHub 下载跟随重定向返回 200，`Content-Length=156175713`。
+
+以上为首次切换时的中间状态。12 月 20 日晚已完成 OSS 上传，官网和更新策略最终统一使用 [CDN 正式包](https://download.bigai.xin/releases/shengzhang-0.3.4-preview.apk?download=latest&version=0.3.4)，与 GitHub 附件 SHA-256 一致。
+
+## 34. Android 0.3.4 补丁（2026-12-21）
+
+网关当前目录 `20261221-034-voice-b53417df`，前一版为 `20261218-034-rc-0c5de976d3`。新目录下 `rollback/` 保留原官网首页、脚本和公开更新文案。若需回退，先核对 current 仍指向本次版本，再切回前一版，只恢复对应站点文件和 Android 更新说明，重启声账服务并核验健康及版本策略。未改数据表、原生包、升级门槛。
+
+从 GitHub v0.3.4 对应的 `9251d10` 隔离导出补丁，排除本机 Android 调试工程。首个 production 更新组 `4debe4e8-b81b-4f28-84d8-f276489dd662`，Android ID `01a29761-d327-72c7-bceb-dcad2a9639a0`，Hermes SHA-256 `11aa1f3bbabde0c6acee34a2454cbf78d44e53292d7b146cda1ea9d64de3324b`。客户端拦截列错位 CSV，清理选择器临时副本。网关修正相对日期、线路编号和整点混淆。全仓 558 项测试，独立构建移动端 205 项通过。已核对公网官网、升级策略和健康状态。
+
+## 35. Android 0.3.4 体验更新（2026-12-21）
+
+北京时间 15 时 22 分发布到 production，runtime 为 0.3.4。包含第 34 节的客户端修复，以及语音批次重复提交保护、按日查账、月份保留、快捷日期、同期比较、月度分享、设置与匿名统计偏好修正。未改变原生包、SQLite v3、备份 JSON v1、最低版本或网关配置。
+
+| 项目 | 核验结果 |
+| --- | --- |
+| [EAS 更新组](https://expo.dev/accounts/xiaozhuluozhixiang/projects/shengzhang/updates/a74bb547-3bee-4115-b90c-386f29f6fad7) | `a74bb547-3bee-4115-b90c-386f29f6fad7` |
+| Android ID | `01a2977b-1d7e-7816-ac54-559d46664fc0` |
+| Hermes 大小 | 6,046,256 字节 |
+| SHA-256 | `1f48f178b3888ca3802c368cb9454942c95491938c58a28aca78cb72ffa4a79f` |
+| 回退目标 | 第 34 节更新组 `4debe4e8-b81b-4f28-84d8-f276489dd662` |
+| 0.3.3 更新 ID | `01a20691-a3e4-7037-b97c-cd9558618979`，保持原值 |
+
+正式源码基线为 `9251d1042b8eaeca5942176a72b070894f0265ad`。隔离目录核对客户端、领域、契约及快捷模块源码。第一轮叠加 5 个文件，第二轮增加或修改 32 个文件，均含测试。应用配置、依赖清单与锁文件保持不变。未使用主目录旧调试工程。此次工作未创建 Git 提交或变更远程标签。单独检出原标签不包含两轮热修复。
+
+production 在线回读清单、运行时和更新 ID 符合预期。按 Expo 协议下载 Hermes，与本地文件逐字节一致，26 项静态资源摘要匹配。网关健康正常，0.3.3 返回可选覆盖更新，0.3.4 无新安装包。已安装 0.3.4 的用户联网获取更新后重启即可。
+
+如出现本次客户端回归，先核对生产最新组仍为本节记录，再将第 34 节相同平台和 runtime 的更新重新发布到 production。核对新清单和第 34 节 Hermes 摘要，确认旧版更新不变。无需降级、卸载或回退第一轮网关。线上下发不能证明每台设备已安装。
+
+## 36. Android 0.3.5 完整安装包（2026-12-24）
+
+Android 原生依赖变更，使用 production 渠道完整安装包，runtime 0.3.5。保留包名和签名，最低支持版本仍为 0.1.4。用户端通过旧版本更新弹窗、首页新版引导、[官网](https://bigai.xin/shengzhang/#changes) 与 [GitHub 发行说明](./发布/0.3.5.md) 了解变化。升级前导出并验证 JSON，需直接覆盖安装，不要清除原应用数据。
+
+更新策略须分别回读 0.3.3、0.3.4 与 0.3.5。前两者应为可选更新，新版应为无更新。若出现回归，先撤回下载推荐并切回已验收的官网与网关，保留旧包和完整账本。已经安装新版的用户请等更高构建号修复，避免卸载或强制降级。

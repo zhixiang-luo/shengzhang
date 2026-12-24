@@ -431,6 +431,8 @@ const styles = StyleSheet.create({
   },
   amountInput: {
     flex: 1,
+    // A browser input defaults to 20 characters and can scroll the entire sheet on focus.
+    ...(Platform.OS === 'web' ? { minWidth: 0 } : {}),
     height: 48,
     paddingVertical: 0,
     color: colors.ink,

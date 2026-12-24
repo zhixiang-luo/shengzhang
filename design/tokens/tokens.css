@@ -25,6 +25,8 @@
   --font-number: "SF Pro Display", "Avenir Next", "DIN Alternate", sans-serif;
 
   --text-caption: 11px;
+  --text-helper: 12px;
+  --text-compact-month: 17px;
   --text-label: 13px;
   --text-body: 15px;
   --text-body-large: 17px;
