@@ -22,7 +22,9 @@ npm --prefix design/video/shengzhang-shotcraft audit
 
 在干净的检出目录里，可用 `pnpm install --frozen-lockfile` 安装主工程，按 README 运行全量测试。视频工具可用 `npm --prefix design/video/shengzhang-shotcraft ci --ignore-scripts` 安装，再运行 `npm --prefix design/video/shengzhang-shotcraft run typecheck`。
 
-目前部分间接依赖的修复限定在具体上游版本。升级 React Native SVG、Expo 指纹工具、TypeScript ESLint 或 Remotion 时，复查各自的 `overrides`、实际解析版本和兼容性。上游已正常引入修补版本后可以移除对应覆盖。合入主分支后，再用 GitHub 的原告警编号核对修复状态。
+现有 CI 会在 Dependabot 提交的合并请求安装依赖前审计这两份锁文件。发现中危及以上问题时检查失败，便于发现上游补丁升级引入的旧依赖。
+
+主工程按调用方和间接依赖的主版本限定修复范围，视频工程按对应的 Remotion 版本限定。升级 React Native SVG、Expo 指纹工具、TypeScript ESLint 或 Remotion 时，复查各自的 `overrides`、实际解析版本和兼容性。上游已正常引入修补版本后可以移除对应覆盖。合入主分支后，再用 GitHub 的原告警编号核对修复状态。
 
 ## 项目安全边界
 

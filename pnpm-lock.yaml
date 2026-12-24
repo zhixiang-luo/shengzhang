@@ -11,9 +11,9 @@ overrides:
   metro-minify-terser@0.87.1>terser: 5.51.4
   '@babel/core@7.29.7>semver': 6.3.2
   '@babel/helper-compilation-targets@7.29.7>semver': 6.3.2
-  react-native-svg@15.16.0>css-select: 7.0.0
-  '@expo/fingerprint@0.22.0>minimatch': 11.0.22
-  '@typescript-eslint/typescript-estree@8.71.2>minimatch': 11.0.22
+  react-native-svg@15>css-select@5: 7.0.0
+  '@expo/fingerprint>minimatch@10': 11.0.22
+  '@typescript-eslint/typescript-estree>minimatch@10': 11.0.22
 
 importers:
 
