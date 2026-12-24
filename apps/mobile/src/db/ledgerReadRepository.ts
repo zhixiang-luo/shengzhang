@@ -47,6 +47,7 @@ export interface LedgerCategoryTotal {
 type ReadClient = Pick<SQLiteDatabase, 'getAllAsync'>;
 type BindValue = string | number;
 interface QueryScope {
+  recent?: boolean;
   conditions: string[];
   params: BindValue[];
   legacyDates?: LegacyLedgerDates;
@@ -72,8 +73,8 @@ const AMOUNT_TOTALS = `coalesce(sum(CASE WHEN t.type = 'expense' THEN t.amount_m
   coalesce(sum(CASE WHEN t.type = 'income' THEN t.amount_minor ELSE 0 END), 0) AS incomeMinor,
   count(*) AS count`;
 
-type SearchCandidate = LedgerCursor & Pick<TransactionRow, 'note' | 'categoryId' | 'subcategoryId'>;
-const SEARCH_COLUMNS = `t.id, t.occurred_at AS occurredAt, t.created_at AS createdAt,
+type SearchCandidate = LedgerCursor & Pick<TransactionRow, 'note' | 'categoryId' | 'subcategoryId' | 'type' | 'amountMinor'>;
+const SEARCH_COLUMNS = `t.type, t.amount_minor AS amountMinor, t.id, t.occurred_at AS occurredAt, t.created_at AS createdAt,
   t.note, t.category_id AS categoryId, t.subcategory_id AS subcategoryId`;
 
 const UTC_ISO = "t.occurred_at GLOB '????-??-??T??:??:??.???Z'";
@@ -141,11 +142,17 @@ export function activeDateScope(range: LedgerRange, legacyDates: LegacyLedgerDat
 // Keep the direct indexed comparison for canonical UTC databases. For older
 // rows use exactly the same JS interpretation for filtering, order and cursor.
 function orderTime(scope: QueryScope) {
+  if (scope.recent) return 'julianday(t.created_at)';
   return scope.legacyDates?.length ? 'coalesce(mapped.utc, t.occurred_at)' : 't.occurred_at';
 }
 
 function afterCursor(scope: QueryScope, cursor?: LedgerCursor | null): QueryScope {
   if (!cursor) return scope;
+  if (scope.recent) return {
+    ...scope,
+    conditions: [...scope.conditions, '(julianday(t.created_at), t.created_at, t.id) < (julianday(?), ?, ?)'],
+    params: [...scope.params, cursor.createdAt, cursor.createdAt, cursor.id],
+  };
   return {
     ...scope,
     conditions: [...scope.conditions, `(${orderTime(scope)}, t.created_at, t.id) < (?, ?, ?)`],
@@ -269,6 +276,7 @@ function searchScope(filters: LedgerSearchFilters, categories: ReadonlyMap<strin
 }
 
 export interface LedgerSearchPage extends LedgerPage {
+  sums: Pick<LedgerSummary, 'incomeMinor' | 'expenseMinor'> | null;
   total: number | null;
 }
 
@@ -280,6 +288,7 @@ export async function searchTransactionPage(
   legacyDates?: LegacyLedgerDates,
 ): Promise<LedgerSearchPage> {
   const scope = searchScope(filters, categories);
+  scope.recent = filters.recent === true;
   scope.legacyDates = legacyDates ?? await readLegacyLedgerDates(db);
   if (filters.startDate || filters.endDate) {
     const range = dateScope({
@@ -316,23 +325,25 @@ export async function searchTransactionPage(
 
   if (!keyword || sqlKeyword || categoryAlreadyMatches) {
     const rows = await selectRows(db, afterCursor(scope, cursor), limit + 1);
-    const total = cursor || signal?.aborted ? null : (await db.getAllAsync<{ count: number }>(
-      `SELECT count(*) AS count FROM transactions t WHERE ${scope.conditions.join(' AND ')}`,
+    const sums = cursor || signal?.aborted ? null : (await db.getAllAsync<Pick<LedgerSummary, 'count' | 'expenseMinor' | 'incomeMinor'>>(
+      `SELECT ${AMOUNT_TOTALS} FROM transactions t WHERE ${scope.conditions.join(' AND ')}`,
       ...scope.params,
-    ))[0]?.count ?? 0;
-    return { ...pageFromRows(rows, limit), total };
+    ))[0] ?? null;
+    return { ...pageFromRows(rows, limit), total: sums?.count ?? null, sums };
   }
 
   const matchesKeyword = ledgerKeywordMatcher(filters.query, categories);
   const batchSize = 256;
   const matchedIds: string[] = [];
   let total = 0;
+  const sums = { incomeMinor: 0, expenseMinor: 0 };
   let scanCursor = cursor;
   while (!signal?.aborted) {
     const batch = await selectRows<SearchCandidate>(db, afterCursor(scope, scanCursor), batchSize, SEARCH_COLUMNS);
     for (const row of batch) {
       if (!matchesKeyword(row)) continue;
       total += 1;
+      sums[row.type === 'income' ? 'incomeMinor' : 'expenseMinor'] += row.amountMinor;
       if (matchedIds.length <= limit) matchedIds.push(row.id);
       if (cursor && matchedIds.length > limit) break;
     }
@@ -340,9 +351,11 @@ export async function searchTransactionPage(
     scanCursor = batch[batch.length - 1]!;
   }
   const rows = matchedIds.length && !signal?.aborted ? await selectRows(db, {
+    recent: scope.recent,
     legacyDates: scope.legacyDates,
     conditions: ['t.deleted_at IS NULL', 't.id IN (SELECT value FROM json_each(?))'],
     params: [JSON.stringify(matchedIds)],
   }, limit + 1) : [];
-  return { ...pageFromRows(rows, limit), total: cursor ? null : total };
+  const incomplete = cursor || signal?.aborted;
+  return { ...pageFromRows(rows, limit), total: incomplete ? null : total, sums: incomplete ? null : sums };
 }

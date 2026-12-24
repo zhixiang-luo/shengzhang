@@ -44,8 +44,8 @@ describe('screen transaction repository rules', () => {
     };
     const record = buildScreenTransactionRecord(input, '2026-11-12T10:00:05.000Z');
 
-    expect(saveScreenTransaction(persistence, record)).toBe('capture-1');
-    expect(saveScreenTransaction(persistence, record)).toBe('capture-1');
+    expect(saveScreenTransaction(persistence, record)).toEqual({ id: 'capture-1', status: 'inserted' });
+    expect(saveScreenTransaction(persistence, record)).toEqual({ id: 'capture-1', status: 'existing' });
     expect(records).toHaveLength(1);
     expect(backupUpdates).toBe(1);
   });

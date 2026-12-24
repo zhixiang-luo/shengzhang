@@ -10,11 +10,13 @@ import {
   SectionList,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type SectionListRenderItem,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ReleaseGuide } from '../components/ReleaseGuide';
 import { BottomDock } from '../components/BottomDock';
 import { BrandMark } from '../components/BrandMark';
 import { CategoryIcon } from '../components/CategoryIcon';
@@ -23,10 +25,7 @@ import { Icon } from '../components/Icon';
 import { LedgerPageFooter } from '../components/LedgerPageFooter';
 import { UndoDeleteBanner } from '../components/UndoDeleteBanner';
 import { SwipeableDeleteRow } from '../components/SwipeableDeleteRow';
-import { MissingAmountSheet } from '../components/MissingAmountSheet';
 import { QuickCaptureReminder } from '../components/QuickCaptureReminder';
-import { VoiceCaptureOverlay } from '../components/VoiceCaptureOverlay';
-import { VoiceResultSheet } from '../components/VoiceResultSheet';
 import { useDatabase } from '../db/DatabaseProvider';
 import type { CategoryRow } from '../db/categoryRepository';
 import {
@@ -41,8 +40,7 @@ import {
   shouldShowFirstRunGuide,
 } from '../features/onboarding/onboardingState';
 import { describeLedgerEntry, useLedgerMonth, type LedgerDaySection } from '../features/ledger/useLedgerMonth';
-import { useVoiceCapture } from '../features/voice/useVoiceCapture';
-import { buildManualEntryRecoveryParams } from '../features/voice/voiceRecovery';
+import { useVoiceSession } from '../features/voice/VoiceSessionProvider';
 import { useUndoDeleteStore } from '../stores/undoStore';
 import { colors, radii, spacing, typography } from '../theme/tokens';
 import { formatDayHeading, formatMonth, formatTime, localDateKey } from '../utils/date';
@@ -50,8 +48,9 @@ import { formatDayHeading, formatMonth, formatTime, localDateKey } from '../util
 const transactionKey = (transaction: TransactionRow) => transaction.id;
 
 export default function LedgerScreen() {
+  const compact = useWindowDimensions().width < 360;
   const db = useDatabase();
-  const voice = useVoiceCapture();
+  const voice = useVoiceSession();
   const {
     month,
     sections,
@@ -66,6 +65,7 @@ export default function LedgerScreen() {
     loadMore,
     previousMonth,
     nextMonth,
+    goToCurrentMonth,
   } = useLedgerMonth();
   const viewMonth = localDateKey(month).slice(0, 7);
   const currentMonth = viewMonth === localDateKey(new Date()).slice(0, 7);
@@ -94,14 +94,6 @@ export default function LedgerScreen() {
         // A storage failure may repeat the guide, but must not block recording.
       },
     );
-  };
-
-  const openManualRecovery = () => {
-    const params = { ...buildManualEntryRecoveryParams(voice.transcript), viewMonth };
-    voice.dismissOverlay();
-    requestAnimationFrame(() => {
-      router.push({ pathname: '/entry', params });
-    });
   };
 
   const guideVisible =
@@ -173,6 +165,7 @@ export default function LedgerScreen() {
         </View>
       </View>
 
+      {hasSeenOnboarding && hasEntries && !guideVisible ? <ReleaseGuide /> : null}
       {!guideVisible ? <QuickCaptureReminder /> : null}
 
       {error ? (
@@ -199,13 +192,18 @@ export default function LedgerScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
-        <View>
+        <View style={styles.headerMonth}>
           <Text style={styles.eyebrow}>声账 · 我的账本</Text>
           <View style={styles.monthRow}>
             <Pressable onPress={previousMonth} style={styles.monthArrow} accessibilityLabel="上个月">
               <Icon name="chevron-left" size={18} color={colors.inkSecondary} />
             </Pressable>
-            <Text style={styles.monthTitle}>{formatMonth(month)}</Text>
+            <Pressable onPress={goToCurrentMonth} disabled={currentMonth}
+              accessibilityRole="button" accessibilityLabel={currentMonth ? formatMonth(month) : formatMonth(month) + '，返回本月'}
+              style={styles.monthButton}>
+              <Text style={[styles.monthTitle, compact && styles.compactMonth]} numberOfLines={1} adjustsFontSizeToFit>{formatMonth(month)}</Text>
+              {!currentMonth ? <Text style={styles.returnMonth}>回到本月</Text> : null}
+            </Pressable>
             <Pressable onPress={nextMonth} style={styles.monthArrow} accessibilityLabel="下个月">
               <Icon name="chevron-right" size={18} color={colors.inkSecondary} />
             </Pressable>
@@ -270,8 +268,9 @@ export default function LedgerScreen() {
       <UndoDeleteBanner onRestored={refresh} />
       <BottomDock
         active="ledger"
+        month={viewMonth}
         voiceActive={voice.phase === 'recording'}
-        onVoiceStart={() => void voice.startHold()}
+        onVoiceStart={() => void voice.startHold(viewMonth)}
         onVoiceModeChange={voice.setGestureMode}
         onVoiceEnd={voice.endHold}
         onVoiceManual={() => {
@@ -279,21 +278,6 @@ export default function LedgerScreen() {
           openManualEntry();
         }}
       />
-      <VoiceCaptureOverlay
-        phase={voice.phase}
-        transcript={voice.transcript}
-        error={voice.error}
-        recovery={voice.recovery}
-        cancelArmed={voice.cancelArmed}
-        manualArmed={voice.manualArmed}
-        audioLevel={voice.audioLevel}
-        onAllowMicrophone={() => void voice.allowMicrophone()}
-        onRetry={voice.retryVoiceRecovery}
-        onManualFallback={openManualRecovery}
-        onDismiss={voice.dismissOverlay}
-      />
-      <MissingAmountSheet />
-      <VoiceResultSheet onSaved={refresh} />
       <FirstRunGuide
         onDismiss={markOnboardingSeen}
         onManual={() => {
@@ -368,6 +352,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     paddingBottom: spacing.md,
   },
+  headerMonth: { flex: 1, marginRight: spacing.xs },
   eyebrow: {
     color: colors.blushDeep,
     fontSize: 10,
@@ -386,6 +371,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  monthButton: { justifyContent: 'center', alignItems: 'center', minHeight: 44, flexShrink: 1 },
+  returnMonth: { color: colors.blushDeep, fontSize: 11, fontWeight: '600' },
+  compactMonth: { fontSize: 17 },
   monthTitle: {
     color: colors.ink,
     fontFamily: typography.display,
@@ -499,6 +487,7 @@ const styles = StyleSheet.create({
   },
   summaryMeta: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 9,
     marginTop: spacing.md,

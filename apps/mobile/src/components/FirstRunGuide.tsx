@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, radii, spacing, typography } from '../theme/tokens';
@@ -32,29 +32,30 @@ export function FirstRunGuide({
       visible={visible}
     >
       <View style={styles.handle} />
-      <View style={styles.hero}>
-        <BrandMark size={58} />
-        <Text style={styles.eyebrow}>第一次见面</Text>
-        <Text style={styles.title}>按住说一句，松手就记好</Text>
-        <Text style={styles.body}>
-          金额、分类和时间会自动整理。发现不对，可以马上修改。
+      <ScrollView style={styles.scroll}>
+        <View style={styles.hero}>
+          <BrandMark size={58} />
+          <Text style={styles.eyebrow}>第一次见面</Text>
+          <Text style={styles.title}>按住说一句，松手就记好</Text>
+          <Text style={styles.body}>
+            金额、分类和时间会自动整理。发现不对，可以马上修改。
+          </Text>
+        </View>
+
+        <View style={styles.steps}>
+          <GuideStep icon="mic" title="按住底部按钮" detail="比如：“午饭二十五，打车十八”" />
+          <GuideStep icon="check" title="松手自动入账" detail="一次最多整理 5 笔，8 秒内可撤销" />
+          <GuideStep
+            icon="ledger"
+            title="不想说也可以手动"
+            detail="按住语音按钮向右滑，空账本也可以点“加一笔”"
+          />
+        </View>
+
+        <Text style={styles.privacy}>
+          语音需联网，录音仅用于本次云端识别，处理后丢弃。账本保存在本机，手动记账可离线使用。
         </Text>
-      </View>
-
-      <View style={styles.steps}>
-        <GuideStep icon="mic" title="按住底部按钮" detail="比如：“午饭二十五，打车十八”" />
-        <GuideStep icon="check" title="松手自动入账" detail="一次最多整理 5 笔，8 秒内可撤销" />
-        <GuideStep
-          icon="ledger"
-          title="不想说也可以手动"
-          detail="按住语音按钮向右滑，空账本也可以点“加一笔”"
-        />
-      </View>
-
-      <Text style={styles.privacy}>
-        录音只用于本次识别，处理完成后丢弃。账本默认保存在本机。
-      </Text>
-
+      </ScrollView>
       <View style={styles.actions}>
         <Pressable
           onPress={() => {
@@ -96,7 +97,9 @@ function GuideStep({
 }
 
 const styles = StyleSheet.create({
+  scroll: { flexGrow: 0, flexShrink: 1 },
   sheet: {
+    maxHeight: '90%',
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
     borderTopLeftRadius: 32,
@@ -117,7 +120,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     marginTop: spacing.md,
     color: colors.blushDeep,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     letterSpacing: 1.2,
   },
@@ -172,15 +175,15 @@ const styles = StyleSheet.create({
   stepDetail: {
     marginTop: 3,
     color: colors.inkTertiary,
-    fontSize: 10,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 19,
   },
   privacy: {
     marginTop: spacing.lg,
     paddingHorizontal: spacing.sm,
     color: colors.inkTertiary,
-    fontSize: 10,
-    lineHeight: 17,
+    fontSize: 12,
+    lineHeight: 19,
     textAlign: 'center',
   },
   actions: {

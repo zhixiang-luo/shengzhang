@@ -7,7 +7,7 @@ export function toUpdateFailureMessage(error: unknown): string {
     normalized.includes('timeout') ||
     normalized.includes('abort')
   ) {
-    return '网络连接超时。请稍后重试；如果持续失败，请从官网覆盖安装最新版。';
+    return '网络连接超时，请稍后重试。手动记账仍可使用。';
   }
 
   if (
@@ -15,8 +15,8 @@ export function toUpdateFailureMessage(error: unknown): string {
     normalized.includes('compatible') ||
     normalized.includes('channel')
   ) {
-    return '当前安装包与更新通道不兼容，请从官网覆盖安装最新版。账本会保留。';
+    return '当前安装包无法直接更新。请先导出并验证备份，再从官网下载最新版覆盖安装，不要先卸载。';
   }
 
-  return '检查更新失败。请确认网络正常后重试；如果仍失败，请从官网覆盖安装最新版。';
+  return '检查更新失败，请检查网络后重试。手动记账仍可使用。';
 }

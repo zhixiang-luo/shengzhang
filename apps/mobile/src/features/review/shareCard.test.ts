@@ -9,7 +9,7 @@ describe('review share card presentation', () => {
   it('formats privacy-safe copy without local ledger details', () => {
     const preview = buildReviewSharePreview({
       month: '2026-10',
-      headline: '这个月，我说一句就记下了 4 笔。',
+      headline: '这个月，我记下了 4 笔账。',
       topCategoryShareBand: '75%–100%',
       trend: 'up',
       trendLabel: '支出比上月多一些',
@@ -19,8 +19,8 @@ describe('review share card presentation', () => {
 
     expect(preview).toEqual({
       monthLabel: '2026年10月',
-      headline: '这个月，我说一句就记下了 4 笔。',
-      categoryLine: '有一类支出去到了 75%–100% 的区间',
+      headline: '这个月，我记下了 4 笔账。',
+      categoryLine: '最大一类支出占 75%–100%',
       trendLine: '↗ 支出比上月多一些',
       voiceLine: '其中 2 笔来自语音',
       cta: '我也来记一句',
@@ -32,16 +32,17 @@ describe('review share card presentation', () => {
   it('omits the voice line when there were no voice entries', () => {
     const preview = buildReviewSharePreview({
       month: '2026-10',
-      headline: '这个月，我说一句就记下了 1 笔。',
-      topCategoryShareBand: '0%–25%',
+      headline: '这个月，我记下了 1 笔账。',
+      topCategoryShareBand: null,
       trend: 'no_baseline',
-      trendLabel: '这个月开始有了自己的节奏',
+      trendLabel: '上月没有支出可供比较',
       voiceTransactionCount: 0,
       cta: '我也来记一句',
     });
 
     expect(preview.voiceLine).toBeNull();
-    expect(preview.trendLine).toBe('→ 这个月开始有了自己的节奏');
+    expect(preview.categoryLine).toBe('这个月没有支出');
+    expect(preview.trendLine).toBe('→ 上月没有支出可供比较');
   });
 
   it('builds a stable PNG file name from the month', () => {

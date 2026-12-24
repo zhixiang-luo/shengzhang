@@ -11,6 +11,7 @@ import { Icon } from './Icon';
 
 type BottomDockProps = {
   active: 'ledger' | 'stats';
+  month: string;
   voiceActive?: boolean;
   onVoiceStart: () => void;
   onVoiceModeChange: (mode: VoiceGestureMode) => void;
@@ -20,6 +21,7 @@ type BottomDockProps = {
 
 export function BottomDock({
   active,
+  month,
   voiceActive = false,
   onVoiceStart,
   onVoiceModeChange,
@@ -102,7 +104,7 @@ export function BottomDock({
         <Pressable
           accessibilityRole="tab"
           accessibilityState={{ selected: active === 'ledger' }}
-          onPress={() => router.replace('/')}
+          onPress={() => { if (active !== 'ledger') router.replace({ pathname: '/', params: { month } }); }}
           style={styles.item}
         >
           <Icon name="ledger" color={active === 'ledger' ? colors.blushDeep : colors.inkTertiary} size={21} />
@@ -114,7 +116,7 @@ export function BottomDock({
         <Pressable
           accessibilityRole="tab"
           accessibilityState={{ selected: active === 'stats' }}
-          onPress={() => router.replace('/stats')}
+          onPress={() => { if (active !== 'stats') router.replace({ pathname: '/stats', params: { month } }); }}
           style={styles.item}
         >
           <Icon name="chart" color={active === 'stats' ? colors.blushDeep : colors.inkTertiary} size={21} />

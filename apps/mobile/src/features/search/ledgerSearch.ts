@@ -1,11 +1,34 @@
-import { parseYuanToCents } from '@shengzhang/domain';
+import { parseAmountInput } from '@shengzhang/domain';
 
 import { localDateKey, startOfMonth } from '../../utils/date';
 
 export type SearchTransactionType = 'all' | 'expense' | 'income';
 export type LedgerSearchDateField = 'startDate' | 'endDate';
+export const datePresets = ['今天', '近7天', '本月', '上月'] as const;
+
+export function presetDates(preset: typeof datePresets[number], now = new Date()) {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  if (preset === '本月' || preset === '上月') {
+    const index = month - (preset === '上月' ? 1 : 0);
+    return {
+      startDate: localDateKey(new Date(year, index, 1)),
+      endDate: localDateKey(new Date(year, index + 1, 0)),
+    };
+  }
+  return {
+    startDate: localDateKey(new Date(year, month, now.getDate() - (preset === '今天' ? 0 : 6))),
+    endDate: localDateKey(now),
+  };
+}
+
+export function togglePreset(draft: LedgerSearchDraft, range: ReturnType<typeof presetDates>): LedgerSearchDraft {
+  const selected = draft.startDate === range.startDate && draft.endDate === range.endDate;
+  return { ...draft, ...(selected ? { startDate: null, endDate: null } : range) };
+}
 
 export interface LedgerSearchFilters {
+  recent?: boolean;
   query: string;
   type: SearchTransactionType;
   categoryId: string | null;
@@ -17,6 +40,7 @@ export interface LedgerSearchFilters {
 }
 
 export interface LedgerSearchDraft {
+  recent?: boolean;
   query?: string;
   type?: SearchTransactionType;
   categoryId?: string | null;
@@ -103,9 +127,11 @@ function parseDate(value: string | null | undefined, label: string): string | nu
 function parseAmount(value: string | undefined, label: string): number | null {
   const normalized = value?.trim() ?? '';
   if (!normalized) return null;
-  const amountMinor = parseYuanToCents(normalized);
-  if (amountMinor === null) throw new Error('金额格式不正确');
-  return amountMinor;
+  const raw = /^[¥￥]?\d{1,3}(,\d{3})+(\.\d{1,2})?(元|块)?$/.test(normalized)
+    ? normalized.replace(/,/g, '') : normalized;
+  const amount = parseAmountInput(raw);
+  if (!amount.ok) throw new Error('金额格式不正确');
+  return amount.cents;
 }
 
 export function normalizeLedgerSearchFilters(input: LedgerSearchDraft): LedgerSearchFilters {
@@ -127,6 +153,7 @@ export function normalizeLedgerSearchFilters(input: LedgerSearchDraft): LedgerSe
     throw new Error('最低金额不能大于最高金额');
   }
   return {
+    ...(input.recent ? { recent: true } : {}),
     query,
     type,
     categoryId: input.categoryId?.trim() || null,

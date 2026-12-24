@@ -39,13 +39,14 @@ export interface MonthlyReview {
     amountMinor: number;
   } | null;
   comparison: MonthlyReviewComparison;
+  comparisonThroughDay: number | null;
   narrative: string;
 }
 
 export interface PrivacySafeShareSummary {
   month: string;
   headline: string;
-  topCategoryShareBand: string;
+  topCategoryShareBand: string | null;
   trend: MonthlyReviewComparison['direction'];
   trendLabel: string;
   voiceTransactionCount: number;
@@ -122,6 +123,29 @@ function comparisonFor(
   };
 }
 
+type DailyExpense = { day: string; expenseMinor: number };
+
+// Both views use local calendar days. Full-month totals still include any
+// deliberately future-dated entries, but the comparison and daily mean do not.
+export function monthExpenseMetrics(
+  month: string, today: string | undefined,
+  current: readonly DailyExpense[], previous: readonly DailyExpense[],
+) {
+  const parsed = parseMonth(month);
+  const daysInMonth = new Date(Date.UTC(parsed.year, parsed.month, 0)).getUTCDate();
+  const elapsed = elapsedDays(month, today, daysInMonth);
+  const isCurrent = today?.slice(0, 7) === month;
+  const previousDays = new Date(Date.UTC(parsed.year, parsed.month - 1, 0)).getUTCDate();
+  const comparisonThroughDay = isCurrent ? Math.min(previousDays, elapsed) : null;
+  const total = (entries: readonly DailyExpense[], cutoff: number | null) =>
+    entries.reduce((sum, entry) => sum + (cutoff === null || Number(entry.day.slice(8)) <= cutoff ? entry.expenseMinor : 0), 0);
+  return {
+    comparisonThroughDay,
+    comparison: comparisonFor(total(current, comparisonThroughDay), total(previous, comparisonThroughDay)),
+    dailyAverageMinor: Math.round(total(current, elapsed) / elapsed),
+  };
+}
+
 function shareBand(sharePercent: number): string {
   if (sharePercent < 25) return '0%–25%';
   if (sharePercent < 50) return '25%–50%';
@@ -135,9 +159,12 @@ function narrativeFor(
 ): string {
   if (!review.hasData) return '这个月还没有账单。';
   const sentences: string[] = [];
+  if (review.expenseCount === 0) {
+    sentences.push(`这个月记下了 ${review.incomeCount} 笔收入，还没有支出。`);
+  }
   if (review.topCategory) {
     sentences.push(
-      `${review.topCategory.name}是本月最大的一笔去处，占支出的 ${review.topCategory.sharePercent}%。`,
+      `${review.topCategory.name}是支出最多的分类，占总支出的 ${review.topCategory.sharePercent}%。`,
     );
   }
   if (review.highestExpenseDay) {
@@ -151,7 +178,7 @@ function narrativeFor(
 }
 
 export function buildMonthlyReview(input: BuildMonthlyReviewInput): MonthlyReview {
-  const { year, month } = parseMonth(input.month);
+  const { month } = parseMonth(input.month);
   validateTransactions(input.transactions);
   validateTransactions(input.previousTransactions ?? []);
 
@@ -162,7 +189,6 @@ export function buildMonthlyReview(input: BuildMonthlyReviewInput): MonthlyRevie
   }
 
   const summary = summarizeAmounts(input.transactions);
-  const previousSummary = summarizeAmounts(input.previousTransactions ?? []);
   const categoryAmounts = summarizeExpenseCategories(input.transactions);
   const categoryNames = new Map(
     input.transactions.map((transaction) => [transaction.categoryId, transaction.categoryName]),
@@ -195,8 +221,10 @@ export function buildMonthlyReview(input: BuildMonthlyReviewInput): MonthlyRevie
       )
       .map(([localDate, amountMinor]) => ({ localDate, amountMinor }))[0] ?? null;
 
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const days = elapsedDays(input.month, input.todayDate, daysInMonth);
+  const metrics = monthExpenseMetrics(input.month, input.todayDate,
+    [...expenseByDay].map(([day, expenseMinor]) => ({ day, expenseMinor })),
+    (input.previousTransactions ?? []).filter(t => t.type === 'expense')
+      .map(t => ({ day: t.localDate, expenseMinor: t.amountMinor })));
   const base = {
     month: input.month,
     hasData: input.transactions.length > 0,
@@ -209,10 +237,9 @@ export function buildMonthlyReview(input: BuildMonthlyReviewInput): MonthlyRevie
     voiceTransactionCount: input.transactions.filter(
       (transaction) => transaction.source === 'voice',
     ).length,
-    dailyAverageMinor: Math.round(summary.expenseMinor / Math.max(1, days)),
+    ...metrics,
     topCategory,
     highestExpenseDay,
-    comparison: comparisonFor(summary.expenseMinor, previousSummary.expenseMinor),
   };
 
   return {
@@ -224,19 +251,20 @@ export function buildMonthlyReview(input: BuildMonthlyReviewInput): MonthlyRevie
 export function buildPrivacySafeShareSummary(
   review: MonthlyReview,
 ): PrivacySafeShareSummary {
+  const period = review.comparisonThroughDay ? '上月同期' : '上月';
   const trendLabel =
     review.comparison.direction === 'up'
-      ? '支出比上月多一些'
+      ? `支出比${period}多一些`
       : review.comparison.direction === 'down'
-        ? '支出比上月少一些'
+        ? `支出比${period}少一些`
         : review.comparison.direction === 'same'
-          ? '支出和上月差不多'
-          : '这个月开始有了自己的节奏';
+          ? `支出和${period}差不多`
+          : `${period}没有支出可供比较`;
 
   return {
     month: review.month,
-    headline: `这个月，我说一句就记下了 ${review.transactionCount} 笔。`,
-    topCategoryShareBand: shareBand(review.topCategory?.sharePercent ?? 0),
+    headline: `这个月，我记下了 ${review.transactionCount} 笔账。`,
+    topCategoryShareBand: review.topCategory ? shareBand(review.topCategory.sharePercent) : null,
     trend: review.comparison.direction,
     trendLabel,
     voiceTransactionCount: review.voiceTransactionCount,

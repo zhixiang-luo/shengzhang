@@ -33,6 +33,7 @@ export const voiceCategorySchema = z.object({
 export const voiceTranscriptRequestSchema = z.object({
   installationId: z.string().min(1).max(200),
   operationId: z.uuid().optional(),
+  supportsVoiceReview: z.literal(true).optional(),
   transcript: z.string().trim().min(1).max(2000),
   timezone: z.string().min(1).max(100).default('Asia/Shanghai'),
   categories: z.array(voiceCategorySchema).max(80),

@@ -269,7 +269,7 @@ export function VoiceCaptureOverlay({
             </Pressable>
             {recovery?.kind !== 'manual' ? <Pressable onPress={onRetry} style={styles.primaryAction}>
               <Text style={styles.primaryActionText}>
-                {recovery?.kind === 'reparse' ? '重新整理' : '重新说'}
+                {recovery?.kind === 'reparse' ? '重新整理' : '返回重说'}
               </Text>
             </Pressable> : null}
           </View>

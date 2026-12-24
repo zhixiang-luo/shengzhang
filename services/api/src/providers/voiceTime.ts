@@ -3,27 +3,29 @@ const DATE_PATTERNS = [
   /(?:周|星期)[一二三四五六日天]/,
   /[上下本这]周/,
   /(?:\d{1,2}|[一二三四五六七八九十]{1,3})月(?:\d{1,2}|[一二三四五六七八九十]{1,3})[日号]/,
-  /\d{1,2}[/-]\d{1,2}|(?:\d{1,2}|[一二三四五六七八九十]{1,3})[日号]/,
+  /\d{1,2}[/-]\d{1,2}|(?:\d{1,2}|[一二三四五六七八九十]{1,3})(?:日|号(?!\s*(?:线|楼|门|口|车|店|桌|房|站|窗口)))/,
+  /(?:上|下|这|本)个?月/,
   /月底|月初/,
+];
+
+const EXACT_CLOCK_PATTERNS = [
+  /\d{1,2}[:：]\d{1,2}/,
+  /[零一二三四五六七八九十百两\d]{1,4}点(?:半|整|[零一二三四五六七八九十百两\d]|$)/,
+  /(?:凌晨|早上|上午|中午|正午|下午|傍晚|晚上|半夜|今晚|昨晚|明早)\s*[零一二三四五六七八九十两\d]{1,3}\s*点/,
 ];
 
 const TIME_PATTERNS = [
   /凌晨|早上|上午|中午|下午|傍晚|晚上|半夜|今晚|昨晚|明早/,
   /刚刚|刚才/,
-  /\d{1,2}[:：]\d{1,2}/,
-  /[零一二三四五六七八九十百两\d]{1,4}点(?:半|整|[零一二三四五六七八九十百两\d]|$)/,
+  ...EXACT_CLOCK_PATTERNS,
 ];
 
 const RELATIVE_DATE_RULES = [
-  { pattern: /前天/, offset: -2 },
+  { pattern: /大前天/, offset: -3 },
+  { pattern: /(?<!大)前天/, offset: -2 },
   { pattern: /昨天|昨日|昨晚/, offset: -1 },
   { pattern: /今天|今日|今晚|当天|当日/, offset: 0 },
 ] as const;
-
-const EXACT_CLOCK_PATTERNS = [
-  /\d{1,2}[:：]\d{1,2}/,
-  /[零一二三四五六七八九十百两\d]{1,4}点(?:半|整|[零一二三四五六七八九十百两\d]|$)/,
-];
 
 const PERIOD_TIME_RULES = [
   { pattern: /上午/, hour: 10 },
@@ -109,6 +111,19 @@ function spokenDateParts(transcript: string, now: DateParts): DateParts | null {
 function spokenPeriodTime(
   transcript: string,
 ): Pick<DateParts, 'hour' | 'minute' | 'second'> | null {
+  // Only override a clock when an unambiguous whole hour follows a period.
+  // Leave minute expressions and multiple clocks to the per-entry candidate.
+  const clocks = [...transcript.matchAll(/(上午|下午|晚上|昨晚|今晚|早上)\s*(十二|十一|十|[一二两三四五六七八九]|\d{1,2})\s*点/g)];
+  if (clocks.length === 1) {
+    const match = clocks[0]!;
+    const rest = transcript.slice(match.index! + match[0].length);
+    const hours = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
+    const raw = match[2]!.replace('两', '二');
+    const hour = Number(raw) || hours.indexOf(raw);
+    if (hour > 0 && hour <= 11 && !/^\s*(?:半|过|多|[零一二三四五六七八九十两\d])/.test(rest)) {
+      return { hour: hour + (/上午|早上/.test(match[1]!) ? 0 : 12), minute: 0, second: 0 };
+    }
+  }
   if (EXACT_CLOCK_PATTERNS.some((pattern) => pattern.test(transcript))) return null;
   const hours = new Set(
     PERIOD_TIME_RULES.filter((rule) => rule.pattern.test(transcript)).map(
@@ -163,11 +178,19 @@ export function normalizeVoiceOccurredAt(input: {
   // The full transcript is not a reliable time expression for each of its entries.
   // Anchor a relative date only if no other date could belong to another entry.
   const otherDate = classifyTemporalExpression(
-    input.transcript.replace(/前天|昨天|昨日|昨晚|今天|今日|今晚|当天|当日/g, ''),
+    input.transcript.replace(/大?前天|昨天|昨日|昨晚|今天|今日|今晚|当天|当日/g, ''),
   ).hasDate;
   const batch = (input.entryCount ?? 1) > 1;
-  const shared = /(?:都|均)(?:是|在|记在|算在|记到)?(?:前天|昨天|昨日|昨晚|今天|今日|今晚|当天|当日)/.test(input.transcript);
-  const spokenDate = otherDate || (batch && !shared) ? null : spokenDateParts(input.transcript, currentTime);
+  const shared = /(?:都|均)(?:是|在|记在|算在|记到)?(?:大?前天|昨天|昨日|昨晚|今天|今日|今晚|当天|当日)/.test(input.transcript);
+  let spokenDate = otherDate || (batch && !shared) ? null : spokenDateParts(input.transcript, currentTime);
+  // For a lone "last month", prefer a valid model date in that month.
+  // Otherwise use the same day, clamped to the end of the previous month.
+  if (!batch && /上个?月/.test(input.transcript) &&
+      !classifyTemporalExpression(input.transcript.replace(/上个?月/, '')).hasDate) {
+    const last = shiftDate(currentTime, -currentTime.day);
+    spokenDate = candidateDate?.year === last.year && candidateDate.month === last.month
+      ? candidateDate : { ...last, day: Math.min(last.day, currentTime.day) };
+  }
   const spokenTime = batch ? null : spokenPeriodTime(input.transcript);
   if (spokenDate) {
     const timeSource =

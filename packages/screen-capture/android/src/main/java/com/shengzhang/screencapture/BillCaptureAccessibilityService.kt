@@ -441,15 +441,23 @@ class BillCaptureAccessibilityService : AccessibilityService() {
     CaptureWindowTrace.saveRequested(this, current.generation)
     ioExecutor.execute {
       try {
-        OverlayLedger.save(this, configured, input)
+        val result = OverlayLedger.save(this, configured, input)
         handler.post {
-          ScreenBillEvents.saved()
+          if (result == OverlaySaveResult.DELETED || result == OverlaySaveResult.CONFLICT) {
+            CaptureWindowTrace.saveResult(this, "error")
+            if (task !== current) return@post
+            saving = false
+            record(CaptureDiagnostic.ERROR_SAVE)
+            overlay.showSaveFailure(if (result == OverlaySaveResult.DELETED) "原账单已删除，请重新触发记账" else "原账单已有变动，请回到账本核对")
+            return@post
+          }
+          if (result == OverlaySaveResult.INSERTED) ScreenBillEvents.saved()
           record(CaptureDiagnostic.SUCCESS_SAVED)
           CaptureWindowTrace.saveResult(this, "ok")
           // The row is already committed. Never leave the overlay or `saving`
           // stuck just because the source window changed while we were writing.
           if (task !== current) return@post
-          notify("这笔收好了"); cancelCurrent(force = true)
+          notify(if (result == OverlaySaveResult.EXISTING) "这笔已保存，没有重复记账" else "这笔收好了"); cancelCurrent(force = true)
         }
       } catch (error: Exception) {
         handler.post {

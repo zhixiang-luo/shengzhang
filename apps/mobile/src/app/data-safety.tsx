@@ -1,4 +1,5 @@
-import { buildBackupDocument, buildTransactionsCsv, parseBackupText } from '@shengzhang/domain';
+import { buildBackupDocument, buildTransactionsCsv, formatCents, parseBackupText } from '@shengzhang/domain';
+import { openDatabaseAsync } from 'expo-sqlite';
 import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -21,6 +22,7 @@ import {
   type LedgerCounts,
   markBackupShareRequested,
   readLastExportAt,
+  readLocalVerification,
   readLocalSnapshot,
 } from '../db/dataSafetyRepository';
 import { withFreshDatabase, withLedgerWriter } from '../db/freshDatabase';
@@ -32,6 +34,7 @@ import {
   formatDataSafetyError,
   formatLastExportAt,
 } from '../features/dataSafety/dataSafetyMessages';
+import { noteMatchingVerification, trialRestore } from '../features/dataSafety/trialRestore';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { pickBackupFile, shareTextFile } from '../services/dataSafetyFiles';
 import { colors, radii, spacing, typography } from '../theme/tokens';
@@ -56,6 +59,7 @@ export default function DataSafetyScreen() {
   const [counts, setCounts] = useState<LedgerCounts | null>(null);
   const locked = useRef(false);
   const loadId = useRef(0);
+  const [verification, setVerification] = useState<Awaited<ReturnType<typeof readLocalVerification>>>(null);
   const [lastExportAt, setLastExportAt] = useState<string | null>(null);
   const [busy, setBusy] = useState<BusyAction>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -70,10 +74,12 @@ export default function DataSafetyScreen() {
       const summary = await withFreshDatabase(async fresh => ({
         counts: await readLedgerCounts(fresh.$client),
         last: await readLastExportAt(fresh),
+        verification: await readLocalVerification(fresh.$client),
       }));
       if (id !== loadId.current || !summary) return;
       setCounts(summary.counts);
       setLastExportAt(summary.last);
+      setVerification(summary.verification);
     } catch {
       if (id === loadId.current) setError('本机账本读取失败，请重新读取后再操作。');
     }
@@ -178,7 +184,15 @@ export default function DataSafetyScreen() {
       const picked = await pickBackupFile();
       if (!picked) return;
       const backup = parseBackupText(picked.text);
-      Alert.alert('文件校验通过', describeBackup(backup) + '\n\n本次只验证文件，没有覆盖本机账本。');
+      const months = await trialRestore(openDatabaseAsync, backup);
+      const matches = await withLedgerWriter(client => noteMatchingVerification(client, backup));
+      await refresh();
+      const monthly = months.slice(0, 3).map(row =>
+        row.month + ' · ' + row.count + ' 笔 · 支出 ¥' + formatCents(row.expense) + ' · 收入 ¥' + formatCents(row.income));
+      Alert.alert('试恢复成功', [describeBackup(backup),
+        matches ? '这份文件与当前本机账本一致。' : '这份文件和本机账本不同，请核对日期和笔数。',
+        ...(months.length > 3 ? ['最近 3 个有记录的月份'] : []),
+        ...monthly, '仅写入临时账本，本机账单未变。'].join('\\n'));
     } catch (caught) {
       setError(formatDataSafetyError(caught));
     } finally {
@@ -279,6 +293,10 @@ export default function DataSafetyScreen() {
           </View>
         </View>
 
+        {counts && verification ? <Text style={styles.verification}>
+          {formatLastExportAt(verification.verifiedAt)} 已验证与本机一致的备份。{verification.changed
+            ? '此后账本有变化，请重新导出并验证。' : '换机时请保留这份文件。'}
+        </Text> : null}
         {!counts && !error ? <ActivityIndicator accessibilityLabel="正在读取本机账本" color={colors.blushDeep} /> : null}
         {!counts && error ? (
           <ActionRow label="重新读取" description="读取成功后才能恢复或清空账本。" busy={false} disabled={busy !== null} onPress={() => void refresh()} last />
@@ -314,8 +332,8 @@ export default function DataSafetyScreen() {
           <ActionRow
             disabled={disabled}
             busy={busy === 'verify'}
-            description="选择保存的 JSON，核对文件、日期和笔数，不会覆盖账本。"
-            label="验证备份"
+            description="选回 JSON，在临时账本中试恢复并与本机逐笔比对，不会覆盖。"
+            label="验证备份与试恢复"
             onPress={() => void verifyJson()}
           />
           <ActionRow
@@ -401,6 +419,7 @@ function ActionRow({
 }
 
 const styles = StyleSheet.create({
+  verification: { fontSize: 14, lineHeight: 22, color: colors.inkSecondary, backgroundColor: colors.sageSoft, padding: spacing.md, borderRadius: radii.md, marginTop: spacing.sm },
   safeArea: {
     flex: 1,
     backgroundColor: colors.canvas,

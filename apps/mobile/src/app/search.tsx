@@ -28,19 +28,24 @@ import { useLedgerRead } from '../features/ledger/useLedgerRead';
 import {
   countActiveSearchFilters,
   dateFromLocalDateKey,
+  datePresets,
   normalizeLedgerSearchFilters,
+  presetDates,
+  togglePreset,
   updateSearchDate,
   type LedgerSearchDateField,
   type LedgerSearchDraft,
 } from '../features/search/ledgerSearch';
+import { askLedger } from '../features/search/askLedger';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { colors, radii, spacing, typography } from '../theme/tokens';
-import { formatDayHeading, formatTime } from '../utils/date';
+import { formatDayHeading, formatTime, localDateKey } from '../utils/date';
 
 type SearchInfo = {
   categories: CategoryRow[];
   byId: ReadonlyMap<string, CategoryRow>;
   total: number;
+  sums: { expenseMinor: number; incomeMinor: number } | null;
   legacyDates?: Awaited<ReturnType<typeof readLegacyLedgerDates>>;
 };
 
@@ -75,6 +80,8 @@ export default function SearchScreen() {
     };
   });
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const today = new Date();
   const [datePickerField, setDatePickerField] = useState<LedgerSearchDateField | null>(
     null,
   );
@@ -118,15 +125,17 @@ export default function SearchScreen() {
     const byId = new Map(categories.map((category) => [category.id, category]));
     const legacyDates = await readLegacyLedgerDates(db.$client);
     const page = await searchTransactionPage(db.$client, filters, byId, request, legacyDates);
-    return { ...page, info: { categories, byId, legacyDates, total: page.total ?? 0 } };
+    return { ...page, info: { categories, byId, legacyDates, sums: page.sums, total: page.total ?? 0 } };
   }, [filters]);
   const { snapshot, lastInfo, loading, error: loadError, loadingMore, pageError, loadMore, refresh } = useLedgerRead(key, read);
   const total = snapshot?.info.total;
+  const sums = snapshot?.info.sums;
+  const recent = Boolean(draft.recent);
   const categories = lastInfo?.categories ?? NO_CATEGORIES;
   const categoryMap = lastInfo?.byId ?? NO_CATEGORY_MAP;
   const renderResult = useCallback(({ item }: { item: TransactionRow }) => (
-    <SearchResultRow transaction={item} categories={categoryMap} />
-  ), [categoryMap]);
+    <SearchResultRow transaction={item} categories={categoryMap} recent={recent} />
+  ), [categoryMap, recent]);
 
   const activeFilterCount = filters ? countActiveSearchFilters(filters) : 0;
 
@@ -139,7 +148,7 @@ export default function SearchScreen() {
           (category) =>
             category.type === type &&
             category.parentId === null &&
-            !category.isArchived,
+            (showArchived || !category.isArchived || category.id === draft.categoryId || category.id === categoryMap.get(draft.categoryId ?? '')?.parentId),
         )
         .sort((left, right) => left.sortOrder - right.sortOrder);
       return {
@@ -148,12 +157,12 @@ export default function SearchScreen() {
         categories: roots.flatMap((root) => [
           root,
           ...categories
-            .filter((category) => category.parentId === root.id && !category.isArchived)
+            .filter((category) => category.parentId === root.id && (showArchived || !category.isArchived || category.id === draft.categoryId))
             .sort((left, right) => left.sortOrder - right.sortOrder),
         ]),
       };
     });
-  }, [categories, draft.type]);
+  }, [categories, categoryMap, draft.type, draft.categoryId, showArchived]);
 
   const setType = (type: 'all' | 'expense' | 'income') => {
     setDraft((current) => {
@@ -172,6 +181,7 @@ export default function SearchScreen() {
 
   const clearFilters = () => {
     setDraft(EMPTY_DRAFT);
+    setShowArchived(false);
     setSettledQuery('');
     setFiltersOpen(false);
   };
@@ -196,7 +206,19 @@ export default function SearchScreen() {
     [selectedDateKey],
   );
 
+  const ask = (text: string) => {
+    const parsed = askLedger(text, categories);
+    if (!parsed) return false;
+    Keyboard.dismiss();
+    setDraft({ ...EMPTY_DRAFT, ...parsed, recent });
+    setSettledQuery(parsed.query ?? '');
+    setFiltersOpen(false);
+    trackAnalyticsEvent('ledger_search_applied', { filterCount: countActiveSearchFilters(normalizeLedgerSearchFilters(parsed)) });
+    return true;
+  };
+
   const trackApplied = () => {
+    if (ask(draft.query ?? '')) return;
     if (!filters) return;
     setSettledQuery(filters.query);
     trackAnalyticsEvent('ledger_search_applied', {
@@ -207,10 +229,10 @@ export default function SearchScreen() {
   const filterButtonLabel =
     activeFilterCount > 0 ? `筛选 ${activeFilterCount}` : '筛选';
   const selectedCategoryName = draft.categoryId ? categoryMap.get(draft.categoryId)?.name : null;
-  const resultTitle = activeFilterCount > 0 ? '搜索结果' : '最近账单';
+  const resultTitle = activeFilterCount > 0 ? '搜索结果' : recent ? '最近记入' : '最近账单';
   const dateRangeLabel = draft.startDate === draft.endDate
     ? draft.startDate
-    : draft.startDate && draft.endDate ? `${draft.startDate} 至 ${draft.endDate}` : null;
+    : draft.startDate && draft.endDate ? `${draft.startDate} 至 ${draft.endDate}` : draft.startDate ? `从 ${draft.startDate} 起` : draft.endDate ? `截至 ${draft.endDate}` : null;
   const resultHint = normalized.error ? '条件有误，暂不显示结果'
     : total !== undefined ? `${dateRangeLabel ? `${dateRangeLabel} · ` : ''}${total} 笔账单`
     : loadError ? '请重新读取' : '正在查找账单';
@@ -220,7 +242,7 @@ export default function SearchScreen() {
       <View style={styles.intro}>
         <Text style={styles.eyebrow}>FIND THAT ENTRY</Text>
         <Text style={styles.title}>找回每一笔</Text>
-        <Text style={styles.subtitle}>按备注、分类、日期和金额找，全部在本机完成。</Text>
+        <Text style={styles.subtitle}>输入「上月打车花了多少」后点搜索，本机查账。</Text>
       </View>
 
       <View style={[styles.searchBox, normalized.error && styles.searchBoxError]}>
@@ -232,7 +254,8 @@ export default function SearchScreen() {
           clearButtonMode="never"
           onChangeText={(query) => setDraft((current) => ({ ...current, query }))}
           onSubmitEditing={trackApplied}
-          placeholder="搜备注或分类"
+          maxLength={80}
+          placeholder="搜备注、分类，或问一句"
           placeholderTextColor={colors.inkTertiary}
           returnKeyType="search"
           style={styles.searchInput}
@@ -249,6 +272,16 @@ export default function SearchScreen() {
         ) : null}
       </View>
 
+      {!filtersOpen && !query && !activeFilterCount ? (
+        <View style={styles.suggestions}>
+          {['上月打车', '本月咖啡', '近7天餐饮'].map(text => (
+            <Pressable accessibilityRole="button" key={text} disabled={!categories.length}
+              onPress={() => ask(text)} style={styles.suggestion}>
+              <Text style={styles.suggestionText}>{text}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <View style={styles.quickFilters}>
         <View style={styles.typeSegment}>
           {(
@@ -301,8 +334,71 @@ export default function SearchScreen() {
         </Pressable>
       </View>
 
-      {filtersOpen ? (
+      <View style={styles.presets}>
+        {datePresets.map(label => {
+          const range = presetDates(label, today);
+          const selected = draft.startDate === range.startDate && draft.endDate === range.endDate;
+          return (
+            <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected }}
+              accessibilityHint={selected ? '再次点击清除日期' : '按此范围查账'}
+              onPress={() => setDraft(current => togglePreset(current, range))}
+              style={[styles.preset, selected && styles.typeOptionActive]}>
+              <Text style={[styles.typeText, selected && styles.typeTextActive]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {filtersOpen || normalized.error ? (
         <View style={styles.filterPanel}>
+          <View style={styles.filterSection}>
+            <Text style={styles.filterLabel}>日期范围</Text>
+            <View style={styles.dateFields}>
+              <DateRangeField
+                label="开始日期"
+                onClear={() => clearDate('startDate')}
+                onPress={() => openDatePicker('startDate')}
+                value={draft.startDate ?? null}
+              />
+              <DateRangeField
+                label="结束日期"
+                onClear={() => clearDate('endDate')}
+                onPress={() => openDatePicker('endDate')}
+                value={draft.endDate ?? null}
+              />
+            </View>
+          </View>
+
+          <View style={styles.filterSection}>
+            <Text style={styles.filterLabel}>金额范围</Text>
+            <View style={styles.rangeRow}>
+              <FilterInput
+                accessibilityLabel="最低金额"
+                keyboardType="decimal-pad"
+                onChangeText={(minAmount) =>
+                  setDraft((current) => ({ ...current, minAmount }))
+                }
+                placeholder="最低 ¥"
+                value={draft.minAmount ?? ''}
+              />
+              <Text style={styles.rangeDash}>—</Text>
+              <FilterInput
+                accessibilityLabel="最高金额"
+                keyboardType="decimal-pad"
+                onChangeText={(maxAmount) =>
+                  setDraft((current) => ({ ...current, maxAmount }))
+                }
+                placeholder="最高 ¥"
+                value={draft.maxAmount ?? ''}
+              />
+            </View>
+          </View>
+
+          {categories.some(category => category.isArchived) ? (
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: showArchived }}
+              onPress={() => setShowArchived(current => !current)} style={styles.archiveToggle}>
+              <Text style={styles.clearAllText}>{showArchived ? '收起已隐藏分类' : '显示已隐藏分类'}</Text>
+            </Pressable>
+          ) : null}
           {categorySections.map((section) => (
             <View key={section.type} style={styles.filterSection}>
               <Text style={styles.filterLabel}>{section.title}</Text>
@@ -344,7 +440,7 @@ export default function SearchScreen() {
                           selected && styles.categoryChipTextActive,
                         ]}
                       >
-                        {category.name}
+                        {category.name}{category.isArchived ? '（已隐藏）' : ''}
                       </Text>
                     </Pressable>
                   );
@@ -352,50 +448,6 @@ export default function SearchScreen() {
               </View>
             </View>
           ))}
-
-          <View style={styles.filterSection}>
-            <Text style={styles.filterLabel}>日期范围</Text>
-            <View style={styles.rangeRow}>
-              <DateRangeField
-                label="开始日期"
-                onClear={() => clearDate('startDate')}
-                onPress={() => openDatePicker('startDate')}
-                value={draft.startDate ?? null}
-              />
-              <Text style={styles.rangeDash}>—</Text>
-              <DateRangeField
-                label="结束日期"
-                onClear={() => clearDate('endDate')}
-                onPress={() => openDatePicker('endDate')}
-                value={draft.endDate ?? null}
-              />
-            </View>
-          </View>
-
-          <View style={styles.filterSection}>
-            <Text style={styles.filterLabel}>金额范围</Text>
-            <View style={styles.rangeRow}>
-              <FilterInput
-                accessibilityLabel="最低金额"
-                keyboardType="decimal-pad"
-                onChangeText={(minAmount) =>
-                  setDraft((current) => ({ ...current, minAmount }))
-                }
-                placeholder="最低 ¥"
-                value={draft.minAmount ?? ''}
-              />
-              <Text style={styles.rangeDash}>—</Text>
-              <FilterInput
-                accessibilityLabel="最高金额"
-                keyboardType="decimal-pad"
-                onChangeText={(maxAmount) =>
-                  setDraft((current) => ({ ...current, maxAmount }))
-                }
-                placeholder="最高 ¥"
-                value={draft.maxAmount ?? ''}
-              />
-            </View>
-          </View>
 
           {normalized.error ? (
             <Text style={styles.filterError}>{normalized.error}</Text>
@@ -424,8 +476,26 @@ export default function SearchScreen() {
         </View>
       ) : null}
 
+      {sums && total !== undefined && total > 0 ? (
+        <View style={styles.totals}>
+          <Text style={styles.totalHeading}>{activeFilterCount ? '全部匹配' : '全部账单'} · {total} 笔</Text>
+          <View style={styles.totalLine}>
+            {draft.type !== 'income' && <Text style={styles.sumText}>支出 ¥{formatCents(sums.expenseMinor)}</Text>}
+            {draft.type !== 'expense' && <Text style={styles.sumText}>收入 ¥{formatCents(sums.incomeMinor)}</Text>}
+          </View>
+        </View>
+      ) : null}
+      <View style={styles.sortRow}>
+        {(['按消费日', '最近记入'] as const).map((label, i) => (
+          <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: recent === (i === 1) }}
+            style={[styles.sort, recent === (i === 1) && styles.activeSort]}
+            onPress={() => setDraft(current => ({ ...current, recent: i === 1 }))}>
+            <Text style={styles.suggestionText}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
       <View style={styles.resultHeading}>
-        <View>
+        <View style={styles.resultCopy}>
           <Text style={styles.resultTitle}>
             {draft.onlyUnsubdivided ? `${selectedCategoryName ?? '历史分类'} · 未细分` : selectedCategoryName ? `${selectedCategoryName}明细` : resultTitle}
           </Text>
@@ -537,7 +607,8 @@ export default function SearchScreen() {
   );
 }
 
-const SearchResultRow = memo(function SearchResultRow({ transaction, categories }: {
+const SearchResultRow = memo(function SearchResultRow({ transaction, categories, recent }: {
+  recent: boolean;
   transaction: TransactionRow;
   categories: ReadonlyMap<string, CategoryRow>;
 }) {
@@ -559,8 +630,11 @@ const SearchResultRow = memo(function SearchResultRow({ transaction, categories 
         <Text numberOfLines={1} style={styles.resultName}>{name}</Text>
         <Text numberOfLines={1} style={styles.resultMeta}>
           {entry.subcategoryName ? `${entry.categoryName} · ${entry.subcategoryName}` : entry.categoryName}
-          {'  '}{formatDayHeading(entry.occurredAt)} · {formatTime(entry.occurredAt)}
         </Text>
+        <Text style={styles.resultDate}>
+          {recent ? '发生 ' + localDateKey(new Date(entry.occurredAt)) : formatDayHeading(entry.occurredAt) + ' ' + formatTime(entry.occurredAt)}
+        </Text>
+        {recent ? <Text style={styles.resultDate}>{localDateKey(new Date(transaction.createdAt))} {formatTime(transaction.createdAt)} 记入</Text> : null}
       </View>
       <Text style={[styles.resultAmount, income && styles.incomeAmount]}>{income ? '+' : '−'}¥{amount}</Text>
       <Icon name="chevron-right" size={15} color={colors.inkTertiary} />
@@ -580,7 +654,7 @@ function DateRangeField({
   value: string | null;
 }) {
   return (
-    <View style={[styles.rangeInput, styles.dateRangeField]}>
+    <View style={styles.dateRangeField}>
       <Pressable
         accessibilityHint="打开月历选择日期"
         accessibilityLabel={`${label}，${value ?? '未选择'}`}
@@ -589,11 +663,12 @@ function DateRangeField({
         style={styles.dateRangeTrigger}
       >
         <Icon name="calendar" size={15} color={colors.blushDeep} />
+        <Text style={styles.dateRangeLabel}>{label}</Text>
         <Text
           numberOfLines={1}
           style={[styles.dateRangeText, !value && styles.dateRangePlaceholder]}
         >
-          {value ?? `选择${label}`}
+          {value ?? '不限'}
         </Text>
       </Pressable>
       {value ? (
@@ -639,6 +714,16 @@ function FilterInput({
 }
 
 const styles = StyleSheet.create({
+  suggestions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap', marginTop: spacing.sm },
+  suggestion: { backgroundColor: colors.surfaceSunken, paddingHorizontal: spacing.sm, minHeight: 44, justifyContent: 'center', borderRadius: radii.pill },
+  suggestionText: { color: colors.inkSecondary, fontWeight: '600', fontSize: 13 },
+  totals: { padding: spacing.lg, gap: spacing.sm, marginVertical: spacing.md, backgroundColor: colors.ink, borderRadius: radii.md },
+  totalHeading: { color: colors.surfaceSunken, fontSize: 13 },
+  totalLine: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm },
+  sumText: { fontVariant: ['tabular-nums'], fontSize: 19, fontWeight: '700', color: colors.surface },
+  sortRow: { flexDirection: 'row', backgroundColor: colors.surfaceSunken, borderRadius: radii.pill, padding: 3, marginTop: spacing.md },
+  sort: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: radii.pill },
+  activeSort: { backgroundColor: colors.surface },
   safeArea: {
     flex: 1,
     backgroundColor: colors.canvas,
@@ -792,6 +877,24 @@ const styles = StyleSheet.create({
   filterButtonTextOpen: {
     color: colors.surface,
   },
+  presets: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+  },
+  preset: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radii.pill,
+  },
+  archiveToggle: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+  },
   filterPanel: {
     marginTop: spacing.md,
     padding: spacing.lg,
@@ -816,7 +919,8 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   categoryChip: {
-    minHeight: 34,
+    maxWidth: '100%',
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 11,
@@ -826,13 +930,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.canvas,
   },
   categoryChipChild: {
-    minHeight: 31,
+    borderRadius: radii.sm,
   },
   categoryChipActive: {
     borderColor: colors.blushDeep,
     backgroundColor: colors.blushDeep,
   },
   categoryChipText: {
+    flexShrink: 1,
     color: colors.inkSecondary,
     fontSize: 11,
     fontWeight: '600',
@@ -852,6 +957,7 @@ const styles = StyleSheet.create({
   },
   rangeInput: {
     flex: 1,
+    minWidth: 0,
     height: 44,
     paddingHorizontal: 12,
     paddingTop: 0,
@@ -867,7 +973,19 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     textAlignVertical: 'center',
   },
+  dateFields: {
+    gap: spacing.xs,
+  },
+  dateRangeLabel: {
+    color: colors.inkSecondary,
+    fontSize: 12,
+  },
   dateRangeField: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 13,
+    backgroundColor: colors.canvas,
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 0,
@@ -885,14 +1003,14 @@ const styles = StyleSheet.create({
   dateRangeText: {
     flex: 1,
     color: colors.ink,
-    fontSize: 11,
+    fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
   dateRangePlaceholder: {
     color: colors.inkTertiary,
   },
   dateRangeClear: {
-    width: 34,
+    width: 44,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
@@ -940,6 +1058,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   resultHeading: {
+    gap: spacing.sm,
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
@@ -954,7 +1073,7 @@ const styles = StyleSheet.create({
   resultHint: {
     marginTop: 3,
     color: colors.inkTertiary,
-    fontSize: 10,
+    fontSize: 12,
   },
   clearAllButton: {
     minHeight: 44,
@@ -968,6 +1087,7 @@ const styles = StyleSheet.create({
   },
   resultRow: {
     minHeight: 78,
+    paddingVertical: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -996,10 +1116,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  resultDate: {
+    marginTop: 2,
+    color: colors.inkSecondary,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
   resultMeta: {
     marginTop: 4,
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 11,
   },
   resultAmount: {
     color: colors.ink,

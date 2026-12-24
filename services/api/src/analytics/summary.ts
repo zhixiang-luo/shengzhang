@@ -59,6 +59,7 @@ export type AnalyticsSummary = {
   voiceEntriesRecorded: number;
   voiceLatencyP50Ms: number | null;
   voiceLatencyP95Ms: number | null;
+  voiceTiming: Record<'final' | 'parsed' | 'committed' | 'visible', { samples: number; p50: number | null; p95: number | null }>;
   manualEntryOpened: number;
   manualTransactionsCreated: number;
   quickCaptureSaved: number;
@@ -225,6 +226,11 @@ export function summarizeAnalytics(
   const voiceDurations = voiceCompletedEvents
     .map((event) => event.properties.durationMs)
     .filter((duration): duration is number => typeof duration === 'number');
+  const timed = events.filter(e => e.name === 'voice_auto_saved');
+  function timing(values: (number | undefined)[]) {
+    const ms = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+    return { samples: ms.length, p50: percentile(ms, 0.5), p95: percentile(ms, 0.95) };
+  }
   const failureReasons = new Map<string, number>();
   const failureCodes = new Map<string, number>();
   for (const event of voiceFailedEvents) {
@@ -333,6 +339,12 @@ export function summarizeAnalytics(
     voiceEntriesRecorded,
     voiceLatencyP50Ms: percentile(voiceDurations, 0.5),
     voiceLatencyP95Ms: percentile(voiceDurations, 0.95),
+    voiceTiming: {
+      final: timing(timed.map(e => e.properties.finalMs)),
+      parsed: timing(timed.map(e => e.properties.parsedMs)),
+      committed: timing(timed.map(e => e.properties.durationMs)),
+      visible: timing(events.filter(e => e.name === 'voice_result_visible').map(e => e.properties.durationMs)),
+    },
     manualEntryOpened: events.filter((event) => event.name === 'manual_entry_opened').length,
     manualTransactionsCreated,
     quickCaptureSaved: quickCaptureSavedEvents.length,

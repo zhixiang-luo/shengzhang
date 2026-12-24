@@ -48,8 +48,9 @@ class OverlayLedgerTest {
   private fun open() = SQLiteDatabase.openDatabase(settings.databasePath, null, SQLiteDatabase.OPEN_READWRITE)
 
   @Test fun nativeWriteIsAtomicAndSecondClickDoesNotOverwrite() {
-    OverlayLedger.save(context, settings, bill)
-    OverlayLedger.save(context, settings, bill.copy(amountMinor = 9999))
+    assertEquals(OverlaySaveResult.INSERTED, OverlayLedger.save(context, settings, bill))
+    assertEquals(OverlaySaveResult.EXISTING, OverlayLedger.save(context, settings, bill))
+    assertEquals(OverlaySaveResult.CONFLICT, OverlayLedger.save(context, settings, bill.copy(amountMinor = 9999)))
     open().use { db ->
       db.rawQuery("SELECT amount_minor,category_id,subcategory_id,occurred_at,source FROM transactions", null).use {
         assertEquals(1, it.count)
@@ -61,6 +62,17 @@ class OverlayLedgerTest {
         assertEquals("screen", it.getString(4))
       }
       assertEquals("pending", db.compileStatement("SELECT status FROM backup_state WHERE id=1").use { it.simpleQueryForString() })
+    }
+  }
+
+  @Test fun deletedAndOtherSourcesCannotBecomeSuccess() {
+    OverlayLedger.save(context, settings, bill)
+    open().use { it.execSQL("UPDATE transactions SET source='manual'") }
+    assertEquals(OverlaySaveResult.CONFLICT, OverlayLedger.save(context, settings, bill))
+    open().use { it.execSQL("UPDATE transactions SET source='screen', deleted_at='2026-12-02'") }
+    assertEquals(OverlaySaveResult.DELETED, OverlayLedger.save(context, settings, bill))
+    open().use { db ->
+      assertEquals(0L, db.compileStatement("SELECT count(*) FROM transactions WHERE deleted_at IS NULL").use { it.simpleQueryForLong() })
     }
   }
 

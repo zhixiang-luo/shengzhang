@@ -45,10 +45,10 @@ export const appUpdateRoutes: FastifyPluginAsync<{
           : '当前版本可用';
     const message =
       updateType === 'required'
-        ? '当前版本已停止支持，请安装最新版本后继续使用。本地账本不会丢失。'
+        ? '请直接覆盖安装最新版本。不要先卸载，以免丢失本机账本。'
         : updateType === 'optional'
-          ? '安装最新版本可使用新功能。覆盖安装会保留本地账本。'
-          : '当前安装包为首版支持的最新版本。';
+          ? '更新前建议先导出并验证备份。请直接覆盖安装，不要先卸载。'
+          : '当前版本可正常使用。';
 
     return {
       platform,

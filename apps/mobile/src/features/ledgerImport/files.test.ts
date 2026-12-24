@@ -70,6 +70,15 @@ describe('本地解析账单文件', () => {
 });
 
 describe('账单行校验', () => {
+  it('按所选表头拒绝错位 CSV，正确处理引号、空备注和多行字段', () => {
+    const [sheet] = asFile('导出.CSV',
+      '账单明细\n日期,收支,金额,备注\n2026-12-20,支出,1,234.56,房租\n' +
+      '2026-12-20,支出,"1,234.56","房租,\n水费"\n2026-12-20,支出,30\n2026-12-20,支出,15,');
+    const result = normalizeImportRows(sheet, 1, { date: 0, direction: 1, amount: 2, note: 3 }, 'income');
+    expect(result.invalid.map(item => item.row)).toEqual([3, 5]);
+    expect(result.valid.map(item => [item.amountMinor, item.note])).toEqual([[123456, '房租,\n水费'], [1500, '']]);
+  });
+
   const normalize = (
     rows: string[][],
     mapping: Parameters<typeof normalizeImportRows>[2],

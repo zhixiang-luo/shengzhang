@@ -5,6 +5,7 @@ import {
 } from '@shengzhang/domain';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
+import { categoryChange } from './categoryChange';
 import { listCategories, type CategoryRow } from '../../db/categoryRepository';
 import { withFreshDatabase } from '../../db/freshDatabase';
 import { useDatabaseRefresh } from '../../db/useDatabaseRefresh';
@@ -105,9 +106,12 @@ export function useMonthlyReview(monthKey: string) {
     }
   }, [categoryMap, monthKey, previousTransactions, transactions]);
 
+  const change = useMemo(() => categoryChange(transactions, previousTransactions, review.comparisonThroughDay),
+    [transactions, previousTransactions, review.comparisonThroughDay]);
   return {
     month,
     review,
+    change,
     categories,
     loading,
     error,

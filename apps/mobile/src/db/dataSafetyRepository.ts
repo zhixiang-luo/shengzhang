@@ -29,7 +29,7 @@ function executorFor(database: SQLiteDatabase): PortableSqlExecutor {
   };
 }
 
-async function readSnapshotTables(client: SQLiteDatabase): Promise<PortableBackupData> {
+export async function readSnapshotTables(client: SQLiteDatabase): Promise<PortableBackupData> {
   const categoryRows = await client.getAllAsync<CategoryDbRow>(
     `SELECT id, name, type, parent_id AS parentId, icon, color,
             sort_order AS sortOrder, is_preset AS isPreset, is_archived AS isArchived,
@@ -119,7 +119,7 @@ export class LedgerChangedError extends Error {
   }
 }
 
-async function readRevision(client: SQLiteDatabase) {
+export async function readRevision(client: SQLiteDatabase) {
   // data_version only compares commits on other connections. Include writes
   // on this handle as well. Both checks must use the very same connection.
   const stamp = await client.getFirstAsync<{ revision: number; writes: number }>(
@@ -149,6 +149,7 @@ export async function changeLocalLedger(
     const executor = executorFor(client);
     if (action.kind === 'restore') await replacePortableData(executor, action.data, action.onProgress);
     else await clearPortableData(executor);
+    await client.execAsync("UPDATE backup_state SET checksum = NULL, last_backup_at = NULL WHERE id = 1 AND checksum LIKE 'local-verified:%'");
     await client.execAsync('COMMIT');
     return true;
   } catch (error) {
@@ -174,5 +175,12 @@ export async function markBackupShareRequested(db: AppDatabase, exportedAt: stri
     LAST_EXPORT_AT_KEY,
     exportedAt,
     exportedAt,
+  );
+}
+
+export async function readLocalVerification(client: SQLiteDatabase) {
+  return client.getFirstAsync<{ verifiedAt: string; changed: number }>(
+    `SELECT last_backup_at AS verifiedAt, status = 'pending' AS changed FROM backup_state
+      WHERE id = 1 AND checksum LIKE 'local-verified:%' AND last_backup_at IS NOT NULL`,
   );
 }

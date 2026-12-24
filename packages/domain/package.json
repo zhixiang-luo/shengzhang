@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./voice-evidence": "./src/voice-evidence.ts",
     "./screen-bill": "./src/screen-bill.ts",
     "./money": "./src/money.ts"
   },

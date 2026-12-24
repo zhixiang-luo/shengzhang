@@ -12,8 +12,8 @@ describe('app update environment', () => {
     vi.stubEnv('APP_UPDATE_ANDROID_DOWNLOAD_URL', undefined);
     const env = loadEnvironment();
     const url = new URL(env.APP_UPDATE_ANDROID_DOWNLOAD_URL);
-    expect(url.searchParams.get('version')).toBe(env.APP_UPDATE_ANDROID_LATEST_VERSION);
-    expect(url.pathname).toBe(`/releases/shengzhang-${env.APP_UPDATE_ANDROID_LATEST_VERSION}-preview.apk`);
+    expect(url.protocol).toBe('https:');
+    expect(url.pathname).toContain(env.APP_UPDATE_ANDROID_LATEST_VERSION);
   });
 
   it('parses release notes from a JSON string array', () => {

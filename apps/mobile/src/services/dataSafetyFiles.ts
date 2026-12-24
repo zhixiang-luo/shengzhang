@@ -1,6 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { MAX_IMPORT_FILE_BYTES } from '../features/ledgerImport/limits';
 
 export interface PickedBackupFile {
   name: string;
@@ -16,9 +17,21 @@ export async function pickBackupFile(): Promise<PickedBackupFile | null> {
   if (result.canceled) return null;
   const asset = result.assets[0];
   if (!asset) throw new Error('没有选择备份文件');
-  const file = new File(asset.uri);
+  return readPickerCopy(asset.uri, async file => ({ name: asset.name, text: await file.text() }));
+}
+
+export function readImportFile(asset: { uri: string; size?: number }) {
+  return readPickerCopy(asset.uri, async file => {
+    const size = asset.size ?? file.size;
+    if (!size || size > MAX_IMPORT_FILE_BYTES) throw new Error('请选择 5 MB 以内的非空账单文件。');
+    return file.bytes();
+  });
+}
+
+async function readPickerCopy<T>(uri: string, read: (file: File) => Promise<T>): Promise<T> {
+  const file = new File(uri);
   try {
-    return { name: asset.name, text: await file.text() };
+    return await read(file);
   } finally {
     // Only the picker-generated copy is disposable. Never delete the source URI.
     try {

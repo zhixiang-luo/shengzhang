@@ -27,8 +27,12 @@ export interface ScreenTransactionRecord {
   deletedAt: null;
 }
 
+export type ScreenSaveStatus = 'inserted' | 'existing' | 'deleted' | 'conflict';
+export type ScreenSaveResult = { id: string; status: ScreenSaveStatus };
+
 export interface ScreenTransactionPersistence {
-  findById(id: string): ScreenTransactionRecord | null;
+  findById(id: string): (Omit<ScreenTransactionRecord, 'source' | 'deletedAt' | 'currency' | 'voiceBatchId' | 'voiceEntryIndex'> &
+    { source: string; deletedAt: string | null; currency: string }) | null;
   insert(record: ScreenTransactionRecord): void;
   markBackupPending(): void;
 }
@@ -62,9 +66,19 @@ export function buildScreenTransactionRecord(
 export function saveScreenTransaction(
   persistence: ScreenTransactionPersistence,
   record: ScreenTransactionRecord,
-): string {
-  if (persistence.findById(record.id)) return record.id;
+): ScreenSaveResult {
+  const { id } = record;
+  const old = persistence.findById(id);
+  if (old) {
+    if (old.source !== 'screen') return { id, status: 'conflict' };
+    if (old.deletedAt !== null) return { id, status: 'deleted' };
+    const same = old.type === record.type && old.amountMinor === record.amountMinor &&
+      old.currency === record.currency && old.categoryId === record.categoryId &&
+      old.subcategoryId === record.subcategoryId && old.note === record.note &&
+      Date.parse(old.occurredAt) === Date.parse(record.occurredAt);
+    return { id, status: same ? 'existing' : 'conflict' };
+  }
   persistence.insert(record);
   persistence.markBackupPending();
-  return record.id;
+  return { id, status: 'inserted' };
 }

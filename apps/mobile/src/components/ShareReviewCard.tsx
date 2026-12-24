@@ -1,12 +1,13 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import type { ReviewSharePreview } from '../features/review/shareCard';
 import { colors, radii, spacing, typography } from '../theme/tokens';
 import { BrandMark } from './BrandMark';
 
 export function ShareReviewCard({ preview }: { preview: ReviewSharePreview }) {
+  const compact = useWindowDimensions().width < 390;
   return (
-    <View collapsable={false} style={styles.card}>
+    <View collapsable={false} style={[styles.card, compact && styles.compactCard]}>
       <View pointerEvents="none" style={styles.orbLarge} />
       <View pointerEvents="none" style={styles.orbSmall} />
       <View pointerEvents="none" style={styles.contour} />
@@ -16,13 +17,15 @@ export function ShareReviewCard({ preview }: { preview: ReviewSharePreview }) {
         <Text style={styles.eyebrow}>说一句，就记好。</Text>
       </View>
 
-      <View style={styles.mark}>
-        <BrandMark size={72} />
+      <View style={[styles.mark, compact && styles.compactSpacing]}>
+        <BrandMark size={compact ? 44 : 60} />
       </View>
 
-      <Text style={styles.headline}>{preview.headline}</Text>
+      <Text style={[styles.headline, compact && styles.compactHeadline]} numberOfLines={2} adjustsFontSizeToFit>
+        {preview.headline.replace('记下了 ', '记下了\n')}
+      </Text>
 
-      <View style={styles.facts}>
+      <View style={[styles.facts, compact && styles.compactSpacing]}>
         <View style={styles.factRow}>
           <Text style={styles.factMark}>◌</Text>
           <Text style={styles.factText}>{preview.categoryLine}</Text>
@@ -62,6 +65,9 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     backgroundColor: colors.ink,
   },
+  compactCard: { padding: spacing.lg },
+  compactSpacing: { marginTop: spacing.sm, gap: spacing.xs },
+  compactHeadline: { marginTop: spacing.sm, fontSize: 22, lineHeight: 29 },
   orbLarge: {
     position: 'absolute',
     top: -82,
@@ -105,8 +111,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   eyebrow: {
-    color: 'rgba(255, 253, 248, 0.46)',
-    fontSize: 9,
+    color: colors.surfaceSunken,
+    fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.7,
   },
@@ -145,10 +151,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   footer: {
-    position: 'absolute',
-    right: spacing.xxl,
-    bottom: spacing.xxl,
-    left: spacing.xxl,
+    marginTop: 'auto',
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
@@ -180,8 +183,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.sage,
   },
   voicePillText: {
-    color: 'rgba(255, 253, 248, 0.46)',
-    fontSize: 7,
+    color: colors.surfaceSunken,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.8,
   },

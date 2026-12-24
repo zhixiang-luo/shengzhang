@@ -46,6 +46,33 @@ const transactions: MonthlyReviewTransaction[] = [
 ];
 
 describe('buildMonthlyReview', () => {
+  it('uses the same elapsed dates on both sides and excludes future entries from the daily mean', () => {
+    const row = (localDate: string, amountMinor: number) => ({ ...transactions[0]!, id: localDate, localDate, amountMinor });
+    const review = buildMonthlyReview({
+      month: '2026-12', todayDate: '2026-12-10',
+      transactions: [row('2026-12-10', 1200), row('2026-12-11', 2000)],
+      previousTransactions: [row('2026-11-09', 1000), row('2026-11-11', 9000)],
+    });
+    expect(review).toMatchObject({ expenseMinor: 3200, dailyAverageMinor: 120, comparisonThroughDay: 10,
+      comparison: { previousExpenseMinor: 1000, percent: 20 } });
+    expect(buildPrivacySafeShareSummary(review).trendLabel).toContain('上月同期');
+    const march = buildMonthlyReview({
+      month: '2026-03', todayDate: '2026-03-30', transactions: [row('2026-03-29', 5000)],
+      previousTransactions: [row('2026-02-28', 900)],
+    });
+    expect(march).toMatchObject({ comparisonThroughDay: 28, comparison: { percent: -100 } });
+  });
+
+  it('does not invent a top expense category or voice activity in an income-only month', () => {
+    const review = buildMonthlyReview({
+      month: '2026-10', transactions: [{ ...transactions[0]!, type: 'income', source: 'manual' }],
+    });
+    expect(review.narrative).toContain('1 笔收入');
+    const share = buildPrivacySafeShareSummary(review);
+    expect(share.topCategoryShareBand).toBeNull();
+    expect(share.headline).not.toContain('说');
+  });
+
   it('builds deterministic totals and contextual facts', () => {
     const review = buildMonthlyReview({
       month: '2026-10',
@@ -174,7 +201,7 @@ describe('buildPrivacySafeShareSummary', () => {
 
     expect(share).toEqual({
       month: '2026-10',
-      headline: '这个月，我说一句就记下了 4 笔。',
+      headline: '这个月，我记下了 4 笔账。',
       topCategoryShareBand: '75%–100%',
       trend: 'up',
       trendLabel: '支出比上月多一些',

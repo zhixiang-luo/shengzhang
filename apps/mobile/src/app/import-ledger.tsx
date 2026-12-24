@@ -2,7 +2,6 @@ import { type ImportMapping } from '@shengzhang/contracts';
 import { formatCents } from '@shengzhang/domain';
 import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
-import { File } from 'expo-file-system';
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -13,6 +12,7 @@ import { useDatabase } from '../db/DatabaseProvider';
 import { normalizeImportRows, parseImportFile, type ImportSheet } from '../features/ledgerImport/files';
 import { mappingLabels, recognizeHeaders, standardHeaderMapping } from '../features/ledgerImport/recognize';
 import { commitImport, previewImport } from '../features/ledgerImport/storage';
+import { readImportFile } from '../services/dataSafetyFiles';
 import { colors, radii, spacing } from '../theme/tokens';
 import { localDateKey } from '../utils/date';
 
@@ -104,10 +104,7 @@ export default function ImportLedgerScreen() {
     });
     if (result.canceled || !result.assets[0]) return;
     const asset = result.assets[0];
-    const file = new File(asset.uri);
-    const size = asset.size ?? file.size;
-    if (!size || size > 5 * 1024 * 1024) throw new Error('请选择 5 MB 以内的非空账单文件。');
-    const bytes = await file.bytes();
+    const bytes = await readImportFile(asset);
     const sheets = await parseImportFile(asset.name, bytes);
     if (!sheets.length) throw new Error('文件中没有可读取的工作表。');
     const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, Uint8Array.from(bytes));

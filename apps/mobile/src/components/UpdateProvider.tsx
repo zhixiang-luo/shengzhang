@@ -116,9 +116,9 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     try {
       setStatus('downloading');
       await applyAppUpdate();
-    } catch (caught) {
+    } catch {
       setStatus('error');
-      setError(caught instanceof Error ? caught.message : '更新安装失败。');
+      setError('更新未能安装，请重新打开声账后再试。');
     }
   }, []);
 

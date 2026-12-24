@@ -30,7 +30,7 @@ export function buildReviewSharePreview(
   return {
     monthLabel: monthLabel(summary.month),
     headline: summary.headline,
-    categoryLine: `有一类支出去到了 ${summary.topCategoryShareBand} 的区间`,
+    categoryLine: summary.topCategoryShareBand ? `最大一类支出占 ${summary.topCategoryShareBand}` : '这个月没有支出',
     trendLine: `${trendSymbol(summary.trend)} ${summary.trendLabel}`,
     voiceLine:
       summary.voiceTransactionCount > 0

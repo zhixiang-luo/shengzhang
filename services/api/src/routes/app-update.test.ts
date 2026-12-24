@@ -52,6 +52,7 @@ describe('app update policy', () => {
       updateType: 'optional',
       currentVersion: '0.1.4',
       latestVersion: '0.1.5',
+      message: expect.stringContaining('不要先卸载'),
     });
     await app.close();
   });

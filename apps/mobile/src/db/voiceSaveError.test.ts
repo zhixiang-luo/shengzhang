@@ -30,13 +30,13 @@ describe('voice save error codes', () => {
     ).toBe(expected);
   });
 
-  it('preserves the local error message for the retry sheet', () => {
+  it('gives a safe, actionable message instead of database details', () => {
     const error = voiceSaveDatabaseError(new Error('database is locked'));
 
     expect(error).toBeInstanceOf(VoiceSaveError);
     expect(error).toMatchObject({
       code: 'database_busy',
-      message: 'database is locked',
+      message: '账本正在更新，请稍后重试。',
     });
   });
 

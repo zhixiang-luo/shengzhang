@@ -26,6 +26,9 @@ import {
   settleMissingAmounts,
   type MissingAmountFlowState,
 } from '../features/voice/missingAmountFlow';
+import { listCategories } from '../db/categoryRepository';
+import { useDatabase } from '../db/DatabaseProvider';
+import { confirmVoiceTypes } from '../features/voice/voiceMapping';
 import { useVoiceResultStore, type PendingVoiceResult } from '../stores/voiceResultStore';
 import { colors, spacing, typography } from '../theme/tokens';
 import { AnimatedSheetModal } from './AnimatedSheetModal';
@@ -55,6 +58,11 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
   const insets = useSafeAreaInsets();
   const [sheetVisible, setSheetVisible] = useState(false);
   const [decided, setDecided] = useState(false);
+  const db = useDatabase();
+  const [categories] = useState(() => listCategories(db));
+  const [directions, setDirections] = useState<Record<number, 'income' | 'expense'>>({});
+  const resolved = { ...pending, entries: confirmVoiceTypes(pending.entries, directions, categories) };
+  const needsReview = pending.entries.some(row => row.verifyType || row.verifyAmount);
   const [amountTexts, setAmountTexts] = useState<Record<number, string>>({});
   const flowRef = useRef<MissingAmountFlowState>(INITIAL_MISSING_AMOUNT_FLOW);
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -120,7 +128,7 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
       problems[index] = result.issue === 'empty' ? null : result.issue;
     }
   }
-  const canConfirm = !decided && completeVoiceDraft(pending.entries, typedCents).ok;
+  const canConfirm = !decided && completeVoiceDraft(resolved.entries, typedCents).ok;
 
   const finishDecision = (next: MissingAmountFlowState) => {
     if (next === flowRef.current) return;
@@ -130,7 +138,7 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
     setSheetVisible(false);
   };
 
-  const confirm = () => finishDecision(confirmMissingAmounts(flowRef.current, pending, typedCents));
+  const confirm = () => finishDecision(confirmMissingAmounts(flowRef.current, resolved, typedCents));
   const abandon = () => finishDecision(abandonMissingAmounts(flowRef.current));
 
   // Backdrop tap and Android back: put the keyboard away first, only then give the batch up.
@@ -146,8 +154,7 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
   const handleClosed = () => {
     const confirmedBatch = settleMissingAmounts(flowRef.current);
     const store = useVoiceResultStore.getState();
-    store.clearPending();
-    if (confirmedBatch) store.setResult(confirmedBatch);
+    store.finishPending(pending.requestId, confirmedBatch, db);
   };
 
   const focusNextMissing = (index: number) => {
@@ -159,8 +166,8 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
     inputRefs.current[next]?.focus();
   };
 
-  const title = missing.count > 1 ? `还差 ${missing.count} 个金额` : '还差一个金额';
-  const subtitle = total > 1 ? `补上后，${total} 笔一起记好` : '补上后就记好';
+  const title = needsReview ? '核对这次语音' : missing.count > 1 ? `还差 ${missing.count} 个金额` : '还差一个金额';
+  const subtitle = needsReview ? '还没入账，请核对标出的位置' : total > 1 ? `补上后，${total} 笔一起记好` : '补上后就记好';
   const abandonHint = total > 1 ? `放弃则这 ${total} 笔都不记` : '放弃则不记这一笔';
 
   return (
@@ -190,9 +197,11 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
         style={styles.entries}
       >
         <Text style={styles.transcript}>“{pending.transcript}”</Text>
-        {pending.entries.map((entry, index) => {
+        {resolved.entries.map((entry, index) => {
           const amountMinor = entry.amountMinor;
           const isMissing = amountMinor === null;
+          const chooseType = pending.entries[index]?.verifyType;
+          const missingLabel = entry.verifyAmount ? '金额对不上，请填写' : '没听到金额';
           const label = entry.note || entry.subcategoryName || entry.categoryName;
           const categoryLine = entry.subcategoryName
             ? `${entry.categoryName} · ${entry.subcategoryName}`
@@ -205,13 +214,13 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
               onLayout={(event) => {
                 rowOffsetsRef.current[index] = event.nativeEvent.layout.y;
               }}
-              style={[styles.entry, isMissing && styles.entryMissing]}
+              style={[styles.entry, (isMissing || chooseType) && styles.entryMissing]}
             >
               <View style={styles.entryRow}>
                 <View style={styles.entryCopy}>
                   <Text style={styles.entryTitle}>{label}</Text>
                   <Text style={[styles.entryMeta, isMissing && styles.entryMetaMissing]}>
-                    {isMissing ? `${categoryLine} · 没听到金额` : categoryLine}
+                    {isMissing ? categoryLine + ' · ' + missingLabel : categoryLine}
                   </Text>
                 </View>
                 {isMissing ? (
@@ -251,10 +260,22 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
                   <Text
                     style={[styles.entryAmount, entry.type === 'income' && styles.incomeAmount]}
                   >
-                    {entry.type === 'income' ? '+' : '−'}¥{formatCents(amountMinor)}
+                    {entry.verifyType ? '' : entry.type === 'income' ? '+' : '−'}¥{formatCents(amountMinor)}
                   </Text>
                 )}
               </View>
+              {chooseType ? (
+                <View style={styles.directionRow}>
+                  <Text style={styles.entryMeta}>核对收支</Text>
+                  {(['expense', 'income'] as const).map(type => (
+                    <Pressable key={type} accessibilityRole="radio" accessibilityState={{ checked: directions[index] === type }}
+                      onPress={() => setDirections(current => ({ ...current, [index]: type }))}
+                      style={[styles.direction, directions[index] === type && styles.chosenDirection]}>
+                      <Text style={styles.entryTitle}>{directions[index] === type ? '✓ ' : ''}{type === 'income' ? '收入' : '支出'}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
               {problem ? <Text style={styles.problem}>{PROBLEM_MESSAGES[problem]}</Text> : null}
             </View>
           );
@@ -272,7 +293,7 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
           <Text style={styles.cancelText}>放弃</Text>
         </Pressable>
         <Pressable
-          accessibilityHint={canConfirm ? undefined : '先补上所有缺少的金额'}
+          accessibilityHint={canConfirm ? undefined : '请先补全金额和收支方向'}
           accessibilityRole="button"
           accessibilityState={{ disabled: !canConfirm }}
           disabled={!canConfirm}
@@ -287,6 +308,9 @@ function MissingAmountForm({ pending }: { pending: PendingVoiceResult }) {
 }
 
 const styles = StyleSheet.create({
+  directionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  direction: { minHeight: 44, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.inkTertiary },
+  chosenDirection: { backgroundColor: colors.surface, borderColor: colors.blushDeep, borderWidth: 2 },
   sheet: {
     maxHeight: '92%',
     paddingHorizontal: spacing.xl,

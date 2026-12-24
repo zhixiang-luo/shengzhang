@@ -14,6 +14,8 @@ export const ANALYTICS_EVENT_NAMES = [
   'voice_started',
   'voice_completed',
   'voice_saved',
+  'voice_auto_saved',
+  'voice_result_visible',
   'voice_undone',
   'voice_cancelled',
   'voice_failed',
@@ -48,6 +50,8 @@ export type AnalyticsEventProperties = {
   appVersion?: string | undefined;
   entryCount?: number | undefined;
   durationMs?: number | undefined;
+  finalMs?: number | undefined;
+  parsedMs?: number | undefined;
   filterCount?: number | undefined;
   feedbackType?:
     | 'feature'

@@ -4,11 +4,18 @@ import { voiceCategorySchema, voiceTranscriptRequestSchema } from '@shengzhang/c
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
+import { safeVoiceOutput } from '../providers/safeVoiceOutput.js';
 import type { VoiceProvider } from '../providers/voice.js';
 import { resolveClientIp } from '../security/client-ip.js';
 import type { VoiceAccessDecision, VoiceAccessGuard } from '../security/rate-limit.js';
 import { TranscriptAttempts } from '../security/transcript-attempts.js';
 import type { VoiceQuota } from '../security/voice-quota.js';
+
+function reviewRequired(reply: FastifyReply) {
+  return reply.code(422).send({
+    error: { code: 'VOICE_REVIEW_REQUIRED', message: '这次没记账。请核对收支和笔数，每次最多说 5 笔。' },
+  });
+}
 
 export const voiceRoutes: FastifyPluginAsync<{
   provider: VoiceProvider;
@@ -142,11 +149,11 @@ export const voiceRoutes: FastifyPluginAsync<{
     }
     try {
       const { result, requestId } = await attempt;
+      const safe = safeVoiceOutput(result, parsedBody.data.supportsVoiceReview);
+      if (!safe) return reviewRequired(reply);
       return {
         requestId,
-        transcript: result.transcript,
-        entries: result.entries,
-        unresolvedFields: result.unresolvedFields,
+        ...safe,
         latencyMs: Math.round(performance.now() - startedAt),
       };
     } catch (error) {
@@ -230,11 +237,11 @@ export const voiceRoutes: FastifyPluginAsync<{
       return providerError(reply, error);
     }
 
+    const safe = safeVoiceOutput(result);
+    if (!safe) return reviewRequired(reply);
     return {
       requestId: randomUUID(),
-      transcript: result.transcript,
-      entries: result.entries,
-      unresolvedFields: result.unresolvedFields,
+      ...safe,
       latencyMs: Math.round(performance.now() - startedAt),
     };
   });

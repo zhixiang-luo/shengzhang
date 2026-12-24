@@ -8,6 +8,8 @@ import type { ResolvedVoiceEntry } from './transaction';
  */
 export type ResolvedVoiceDraftEntry = Omit<ResolvedVoiceEntry, 'amountMinor'> & {
   amountMinor: number | null;
+  verifyType?: boolean;
+  verifyAmount?: boolean;
 };
 
 export interface MissingAmountSummary {
@@ -49,6 +51,7 @@ export function completeVoiceDraft(
   const completed: ResolvedVoiceEntry[] = [];
 
   for (const [index, entry] of drafts.entries()) {
+    if (entry.verifyType) return { ok: false, reason: 'invalid', index };
     let amountMinor: number | null = entry.amountMinor;
     if (amountMinor === null) {
       const supplied = filled[index];
@@ -62,7 +65,8 @@ export function completeVoiceDraft(
       return { ok: false, reason: 'invalid', index };
     }
 
-    completed.push({ ...entry, amountMinor });
+    const { verifyAmount: _checkedAmount, verifyType: _checkedType, ...resolved } = entry;
+    completed.push({ ...resolved, amountMinor });
   }
 
   return { ok: true, entries: completed };

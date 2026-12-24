@@ -5,6 +5,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { buildBackupDocument } from '@shengzhang/domain';
+import { noteMatchingVerification, trialRestore } from '../features/dataSafety/trialRestore';
+import { readLocalVerification, readSnapshotTables } from './dataSafetyRepository';
 import { normalizeLedgerSearchFilters } from '../features/search/ledgerSearch';
 import { localDateKey, monthRange } from '../utils/date';
 import {
@@ -60,6 +63,36 @@ beforeEach(async () => {
     (id, name, type, parent_id, icon, color, sort_order, created_at, updated_at)
     VALUES (?, '午餐', 'expense', ?, 'lunch', '#000000', 0, ?, ?)`) // custom child on older seeds
     .run(lunchId, foodId, midday, midday);
+});
+
+it.each(['早餐', '☕'])('sums every match before pagination for %s and separates income', async note => {
+  for (let i = 0; i < 310; i++) add('tx-' + i, { note });
+  add('pay', { type: 'income', amount: 901, note });
+  add('deleted', { note, deleted: true });
+  add('excluded');
+  const filter = normalizeLedgerSearchFilters({ query: note });
+  const page = await searchTransactionPage(client, filter, categories);
+  expect(page.rows).toHaveLength(60);
+  expect(page).toMatchObject({ total: 311, sums: { expenseMinor: 31000, incomeMinor: 901 } });
+  const next = await searchTransactionPage(client, filter, categories, { cursor: page.nextCursor });
+  expect(next.sums).toBeNull();
+  sqlite.exec("UPDATE transactions SET amount_minor=500 WHERE id='tx-0'");
+  expect((await searchTransactionPage(client, filter, categories)).sums?.expenseMinor).toBe(31400);
+});
+
+it.each(['', '☕'])('orders recent writes, including a backdated entry, with a stable cursor %s', async query => {
+  add('a', { note: '☕', time: '2026-10-01T01:00:00.000Z' });
+  add('b', { note: '☕' }); add('c', { note: '☕' });
+  sqlite.exec("UPDATE transactions SET created_at='2026-12-20T08:12:00+08:00' WHERE id='a'");
+  const filter = normalizeLedgerSearchFilters({ query, recent: true });
+  const page = await searchTransactionPage(client, filter, categories, { limit: 1 });
+  expect(page.rows.map(r => r.id)).toEqual(['a']);
+  expect((await searchTransactionPage(client, filter, categories, { cursor: page.nextCursor })).rows.map(r => r.id)).toEqual(['c', 'b']);
+});
+
+it('accepts thousands separators but not comma decimals', () => {
+  expect(() => normalizeLedgerSearchFilters({ minAmount: '12,5' })).toThrow('金额格式不正确');
+  expect(normalizeLedgerSearchFilters({ minAmount: '1,234.56' }).minAmountMinor).toBe(123456);
 });
 
 afterEach(() => sqlite.close());
@@ -239,4 +272,34 @@ describe('asynchronous ledger reads', () => {
       rmSync(dir, { recursive: true });
     }
   });
+});
+
+it('restores into a private temporary SQLite database, validates all rows and only marks an exact file', async () => {
+  add('taxi', { amount: 2300 });
+  add('deleted', { deleted: true });
+  add('salary', { type: 'income', amount: 30000 });
+  const backup = buildBackupDocument({ exportedAt: midday, appVersion: '0.3.4', data: await readSnapshotTables(client) });
+  const scratch = new DatabaseSync(':memory:');
+  let closed = false;
+  const months = await trialRestore(async (name, options) => {
+    expect([name, options.useNewConnection]).toEqual([':memory:', true]);
+    return Object.assign(sqliteClient(scratch), { databasePath: ':memory:', closeAsync: async () => { scratch.close(); closed = true; } });
+  }, backup);
+  expect(closed).toBe(true);
+  expect(months).toMatchObject([{ count: 2, expense: 2300, income: 30000 }]);
+  sqlite.exec("INSERT INTO app_settings VALUES('data-safety.last-export-at','later','later')");
+  expect(await noteMatchingVerification(client, backup)).toBe(true);
+  expect(await readLocalVerification(client)).toMatchObject({ changed: 0 });
+  sqlite.exec("UPDATE transactions SET amount_minor=111 WHERE id='taxi'; UPDATE backup_state SET status='pending'");
+  expect(await noteMatchingVerification(client, backup)).toBe(false);
+  expect(await readLocalVerification(client)).toMatchObject({ changed: 1 });
+  expect(sqlite.prepare("SELECT amount_minor FROM transactions WHERE id='taxi'").get()).toMatchObject({amount_minor:111});
+});
+
+it('refuses to run a trial against a persistent connection', async () => {
+  add('live');
+  const backup = buildBackupDocument({ exportedAt: midday, appVersion: '0.3.4', data: await readSnapshotTables(client) });
+  const persistent = Object.assign(client, { databasePath: 'shengzhang.db', closeAsync: async () => undefined });
+  await expect(trialRestore(async () => persistent, backup)).rejects.toThrow('临时账本');
+  expect((await readSnapshotTables(client)).transactions).toHaveLength(1);
 });

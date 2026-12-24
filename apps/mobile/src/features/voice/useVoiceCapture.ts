@@ -21,7 +21,7 @@ import {
   resolveVoicePermissionAction,
   type VoicePermissionStatus,
 } from './permissionFlow';
-import { resolveVoiceDraftEntries } from './voiceMapping';
+import { IncompleteVoiceBatch, resolveVoiceDraftEntries } from './voiceMapping';
 import {
   resolveVoiceRecoveryAttempt,
   VoiceParseError,
@@ -67,6 +67,7 @@ export function useVoiceCapture() {
   const transportRef = useRef<ReturnType<typeof createRecordingTransport> | null>(null);
   const parseController = useRef<AbortController | null>(null);
   const operationId = useRef<string | null>(null);
+  const releasedAt = useRef<number | null>(null);
   const recordingStartedAtRef = useRef(0);
   const lastLevelUpdateAtRef = useRef(0);
   const maxDurationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -170,6 +171,9 @@ export function useVoiceCapture() {
   const processTranscript = useCallback(
     async (finalTranscript: string) => {
       const session = sessionRef.current;
+      const final = performance.now();
+      const released = releasedAt.current;
+      releasedAt.current = null;
       const normalizedTranscript = finalTranscript.trim();
       transcriptRef.current = normalizedTranscript;
       if (mountedRef.current) setTranscript(normalizedTranscript);
@@ -191,15 +195,18 @@ export function useVoiceCapture() {
         ]);
         if (session !== sessionRef.current) return;
         if (controller.signal.aborted) throw new VoiceParseError('VOICE_PROVIDER_TIMEOUT');
+        const parsed = performance.now();
+        if (response.transcript.trim() !== normalizedTranscript) throw new IncompleteVoiceBatch('识别文字不一致，这次没有入账，请重新说一次。');
         const draftEntries = resolveVoiceDraftEntries(response, categories);
         const completed = completeVoiceDraft(draftEntries, {});
+        trackAnalyticsEvent('voice_completed', { entryCount: draftEntries.length, durationMs: response.latencyMs });
         if (completed.ok) {
           useVoiceResultStore.getState().setResult({
             requestId: response.requestId,
             transcript: response.transcript,
             entries: completed.entries,
-          });
-        } else if (completed.reason === 'missing') {
+          }, db, released === null ? undefined : { released, final, parsed });
+        } else if (completed.reason === 'missing' || draftEntries.some(entry => entry.verifyType)) {
           // Never guess a missing amount and never drop the entries that were heard:
           // hold the whole batch and let the user fill in the gap.
           useVoiceResultStore.getState().setPending({
@@ -210,11 +217,6 @@ export function useVoiceCapture() {
         } else {
           throw new Error('语音结果里的金额不正确，请改为手动记账');
         }
-        // Structuring succeeded either way; whether the batch is later saved is `voice_saved`.
-        trackAnalyticsEvent('voice_completed', {
-          entryCount: draftEntries.length,
-          durationMs: response.latencyMs,
-        });
         closeSocket();
         resetCaptureState();
         updatePhase('idle');
@@ -224,10 +226,10 @@ export function useVoiceCapture() {
         resetCaptureState(false);
         const message = controller.signal.aborted
           ? '整理超时，已保留听到的内容。'
-          : caught instanceof VoiceParseError ? caught.message
+          : caught instanceof VoiceParseError || caught instanceof IncompleteVoiceBatch ? caught.message
             : '这次没有记入账本，请检查网络和分类后重试。';
         showError(message, {
-          stage: 'structuring',
+          stage: caught instanceof IncompleteVoiceBatch ? 'recognition' : 'structuring',
           transcript: normalizedTranscript,
           exhausted: caught instanceof VoiceParseError && caught.exhausted,
           reason: controller.signal.aborted ? 'timeout'
@@ -245,6 +247,7 @@ export function useVoiceCapture() {
     (cancelled: boolean) => {
       if (finishingRef.current || !recordingRef.current) return;
       finishingRef.current = true;
+      releasedAt.current = cancelled ? null : performance.now();
       const duration = Date.now() - recordingStartedAtRef.current;
       stopRecorder();
 
@@ -259,7 +262,7 @@ export function useVoiceCapture() {
       if (duration < MIN_RECORDING_MS) {
         closeSocket();
         resetCaptureState();
-        showError('再按住说一句。', { reason: 'too_short' });
+        showError('录音太短。请按住记账按钮，说完金额再松手。', { reason: 'too_short' });
         return;
       }
 
@@ -273,7 +276,9 @@ export function useVoiceCapture() {
     if (phaseRef.current === 'requesting' || phaseRef.current === 'recording') return;
     if (phaseRef.current === 'processing') return;
     // A batch is waiting for its missing amount: finish or abandon it before recording again.
-    if (useVoiceResultStore.getState().pending) return;
+    const { pending, receipt } = useVoiceResultStore.getState();
+    if (pending || receipt) return;
+    releasedAt.current = null;
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     if (startingRecorderRef.current) return;
     const session = ++sessionRef.current;
@@ -316,7 +321,7 @@ export function useVoiceCapture() {
       }
 
       if (releasedRef.current) {
-        showError('再按住说一句。', { reason: 'too_short' });
+        showError('录音太短。请按住记账按钮，说完金额再松手。', { reason: 'too_short' });
         return;
       }
       // Permission is already granted. Capture and connect independently so a

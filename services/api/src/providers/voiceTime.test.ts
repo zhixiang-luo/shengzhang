@@ -7,6 +7,25 @@ import {
 } from './voiceTime.js';
 
 describe('voice time expression', () => {
+  it.each([
+    ['昨天坐2号线花了5元', null, '2026-12-20T06:00:00.000Z'],
+    ['昨天坐二号线花了五元', '2026-12-21T06:00:00Z', '2026-12-20T06:00:00.000Z'],
+    ['大前天午饭25元', null, '2026-12-18T06:00:00.000Z'],
+    ['昨天下午四点打车20元', '2026-12-20T08:00:00Z', '2026-12-20T08:00:00.000Z'],
+    ['昨天下午4点打车20元', null, '2026-12-20T08:00:00.000Z'],
+    ['昨天下午四点二十打车20元', '2026-12-20T08:20:00Z', '2026-12-20T08:20:00.000Z'],
+    ['上个月房租3000元', '2026-11-20T00:00:00Z', '2026-11-20T06:00:00.000Z'],
+  ])('normalizes %s without discarding the intended date or clock', (transcript, occurredAt, expected) => {
+    expect(normalizeVoiceOccurredAt({ transcript, occurredAt, nowIso: '2026-12-21T06:00:00Z',
+      timezone: 'Asia/Shanghai' })).toBe(expected);
+  });
+
+  it('clamps a missing last-month date and keeps independent batch dates', () => {
+    const input = { timezone: 'Asia/Shanghai', nowIso: '2026-03-31T06:00:00Z', occurredAt: null };
+    expect(normalizeVoiceOccurredAt({ ...input, transcript: '上个月房租3000元' })).toBe('2026-02-28T06:00:00.000Z');
+    expect(normalizeVoiceOccurredAt({ ...input, transcript: '昨天午饭，2号打车', entryCount: 2,
+      occurredAt: '2026-03-02T06:00:00Z' })).toBe('2026-03-02T06:00:00.000Z');
+  });
   it('detects dates and time-of-day expressions', () => {
     expect(hasExplicitTemporalExpression('今天收到工资200')).toBe(true);
     expect(hasExplicitTemporalExpression('昨天中午吃饭25')).toBe(true);

@@ -17,6 +17,8 @@ const propertiesSchema = z
     appVersion: z.string().max(32).optional(),
     entryCount: z.number().int().min(0).max(5).optional(),
     durationMs: z.number().int().min(0).max(43_200_000).optional(),
+    finalMs: z.number().int().min(0).max(43_200_000).optional(),
+    parsedMs: z.number().int().min(0).max(43_200_000).optional(),
     filterCount: z.number().int().min(0).max(7).optional(),
     feedbackType: feedbackTypeSchema.optional(),
     errorCode: voiceSaveErrorCodeSchema.optional(),
@@ -49,6 +51,11 @@ const eventsSchema = z.object({
           .max(40)
           .refine((value) => !Number.isNaN(Date.parse(value)), 'Invalid event time'),
         properties: propertiesSchema.default({}),
+      }).refine(({ name, properties: p }) => {
+        if (name === 'voice_auto_saved') return p.finalMs !== undefined && p.parsedMs !== undefined &&
+          p.durationMs !== undefined && p.finalMs <= p.parsedMs && p.parsedMs <= p.durationMs;
+        return p.finalMs === undefined && p.parsedMs === undefined &&
+          (name !== 'voice_result_visible' || p.durationMs !== undefined);
       }),
     )
     .min(1)

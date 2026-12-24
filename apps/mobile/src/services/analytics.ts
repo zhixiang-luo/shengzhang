@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { fetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { create } from 'zustand';
 
 import { API_BASE_URL } from '../config/env';
 import { getInstallationId } from './installationId';
@@ -13,6 +14,8 @@ export type AnalyticsEventName =
   | 'voice_started'
   | 'voice_completed'
   | 'voice_saved'
+  | 'voice_auto_saved'
+  | 'voice_result_visible'
   | 'voice_undone'
   | 'voice_cancelled'
   | 'voice_failed'
@@ -42,6 +45,8 @@ export type AnalyticsEventName =
 type AnalyticsProperties = {
   entryCount?: number;
   durationMs?: number;
+  finalMs?: number;
+  parsedMs?: number;
   filterCount?: number;
   feedbackType?: FeedbackType;
   errorCode?: VoiceSaveErrorCode;
@@ -61,28 +66,64 @@ type AnalyticsProperties = {
 const PREFERENCE_KEY = 'shengzhang.analytics-enabled';
 const BUILD_DEFAULT =
   process.env.EXPO_PUBLIC_ANALYTICS_ENABLED !== 'false';
-let preferencePromise: Promise<boolean> | null = null;
+type PreferenceStatus = 'reading' | 'saving' | 'ready' | 'read-error' | 'enable-error' | 'disable-error' | 'unavailable';
+export const useAnalyticsPreference = create<{ enabled: boolean; status: PreferenceStatus }>(() => ({
+  enabled: false,
+  status: BUILD_DEFAULT ? 'reading' : 'unavailable',
+}));
+let reading: Promise<void> | undefined;
+let writing = Promise.resolve();
+let revision = 0;
 let appOpenedTracked = false;
 
-async function readPreference(): Promise<boolean> {
-  if (!BUILD_DEFAULT) return false;
-  const stored = await SecureStore.getItemAsync(PREFERENCE_KEY);
-  return stored !== 'false';
+export function loadAnalyticsPreference(retry = false) {
+  const { status } = useAnalyticsPreference.getState();
+  if (status === 'read-error' && retry) {
+    reading = undefined;
+    useAnalyticsPreference.setState({ status: 'reading' });
+  } else if (status !== 'reading') return;
+  const start = revision;
+  reading ??= (async () => {
+    try {
+      const stored = await SecureStore.getItemAsync(PREFERENCE_KEY);
+      if (stored !== null && stored !== 'true' && stored !== 'false') throw new Error();
+      if (start === revision) useAnalyticsPreference.setState({ enabled: stored !== 'false', status: 'ready' });
+    } catch {
+      if (start === revision) useAnalyticsPreference.setState({ enabled: false, status: 'read-error' });
+    }
+  })();
+  return reading;
 }
 
 export async function isAnalyticsEnabled(): Promise<boolean> {
-  preferencePromise ??= readPreference().catch(() => BUILD_DEFAULT);
-  return preferencePromise;
+  await loadAnalyticsPreference();
+  return useAnalyticsPreference.getState().enabled;
 }
 
-export async function setAnalyticsEnabled(enabled: boolean): Promise<void> {
-  preferencePromise = Promise.resolve(enabled && BUILD_DEFAULT);
-  await SecureStore.setItemAsync(PREFERENCE_KEY, enabled ? 'true' : 'false');
+export function setAnalyticsEnabled(enabled: boolean): Promise<void> {
+  if (!BUILD_DEFAULT) return Promise.resolve();
+  const start = ++revision;
+  // Stop immediately on opt-out, and never opt in before the setting is durable.
+  useAnalyticsPreference.setState({ enabled: false, status: 'saving' });
+  writing = writing.then(async () => {
+    try {
+      await SecureStore.setItemAsync(PREFERENCE_KEY, String(enabled));
+      if (start === revision) useAnalyticsPreference.setState({ enabled, status: 'ready' });
+    } catch {
+      if (start === revision) useAnalyticsPreference.setState({
+        enabled: false, status: enabled ? 'enable-error' : 'disable-error',
+      });
+    }
+  });
+  return writing;
 }
 
 async function sendEvent(name: AnalyticsEventName, properties: AnalyticsProperties) {
   try {
-    if (!(await isAnalyticsEnabled())) return;
+    const start = revision;
+    if (!(await isAnalyticsEnabled()) || start !== revision) return;
+    const anonymousId = await getInstallationId();
+    if (start !== revision || !useAnalyticsPreference.getState().enabled) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2500);
     try {
@@ -94,7 +135,7 @@ async function sendEvent(name: AnalyticsEventName, properties: AnalyticsProperti
         },
         signal: controller.signal,
         body: JSON.stringify({
-          anonymousId: await getInstallationId(),
+          anonymousId,
           events: [
             {
               name,

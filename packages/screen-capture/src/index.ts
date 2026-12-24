@@ -54,7 +54,6 @@ interface ScreenCaptureNativeModule {
   openAccessibilitySettings(): Promise<void>;
   requestQuickSettingsTile(): Promise<boolean>;
   getPendingCapture(): Promise<PendingScreenCapture | null>;
-  recognizeCaptureImage(captureId: string): Promise<string>;
   prepareCaptureImage?(captureId: string): Promise<CaptureImage>;
   clearCapture(captureId: string): Promise<void>;
   openConfirmation(captureId: string): Promise<void>;
@@ -92,10 +91,6 @@ export async function requestQuickSettingsTile(): Promise<boolean> {
 
 export async function getPendingCapture(): Promise<PendingScreenCapture | null> {
   return nativeModule?.getPendingCapture() ?? null;
-}
-
-export async function recognizeCaptureImage(captureId: string): Promise<string> {
-  return nativeModule?.recognizeCaptureImage(captureId) ?? '';
 }
 
 export async function prepareCaptureImage(captureId: string): Promise<CaptureImage> {

@@ -7,16 +7,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomDock } from '../components/BottomDock';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { Icon } from '../components/Icon';
-import { MissingAmountSheet } from '../components/MissingAmountSheet';
-import { VoiceCaptureOverlay } from '../components/VoiceCaptureOverlay';
-import { VoiceResultSheet } from '../components/VoiceResultSheet';
 import type { AppDatabase } from '../db/DatabaseProvider';
 import { readTransactionPage, type LedgerCategoryTotal, type LedgerPageRequest } from '../db/ledgerReadRepository';
 import { describeLedgerEntry, useLedgerMonthStats } from '../features/ledger/useLedgerMonth';
 import { useLedgerRead } from '../features/ledger/useLedgerRead';
 import { statsCategorySearchParams } from '../features/search/ledgerSearch';
-import { useVoiceCapture } from '../features/voice/useVoiceCapture';
-import { buildManualEntryRecoveryParams } from '../features/voice/voiceRecovery';
+import { useVoiceSession } from '../features/voice/VoiceSessionProvider';
 import { monthKeyFromDate } from '../features/review/useMonthlyReview';
 import { trackAnalyticsEvent } from '../services/analytics';
 import { colors, radii, spacing, typography } from '../theme/tokens';
@@ -25,10 +21,10 @@ import { formatMonth, localDateKey, localDayBoundary } from '../utils/date';
 const DAY_PREVIEW_SIZE = 5;
 
 export default function StatsScreen() {
-  const voice = useVoiceCapture();
+  const voice = useVoiceSession();
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [today] = useState(() => new Date());
+  const [showDays, setShowDays] = useState(false);
   const {
     month,
     snapshot,
@@ -37,6 +33,7 @@ export default function StatsScreen() {
     refresh,
     previousMonth,
     nextMonth,
+    goToCurrentMonth,
   } = useLedgerMonthStats();
   const viewMonth = localDateKey(month).slice(0, 7);
   const info = snapshot?.info;
@@ -60,18 +57,10 @@ export default function StatsScreen() {
     trackAnalyticsEvent('stats_opened');
   }, []);
 
-  const openManualRecovery = () => {
-    const params = { ...buildManualEntryRecoveryParams(voice.transcript), viewMonth };
-    voice.dismissOverlay();
-    requestAnimationFrame(() => {
-      router.push({ pathname: '/entry', params });
-    });
-  };
-
   const categories = info?.categories;
   const categoryMap = useMemo(() => new Map(categories?.map((category) => [category.id, category])), [categories]);
   const dayTotals = info?.days;
-  const dailyExpense = useMemo(() => new Map(dayTotals?.map((day) => [day.day, day.expenseMinor])), [dayTotals]);
+  const totalsByDay = useMemo(() => new Map(dayTotals?.map(day => [day.day, day])), [dayTotals]);
   const breakdown = info?.breakdown;
   const topCategories = useMemo(() => {
     const totals = new Map<string, { categoryId: string; amountMinor: number; details: LedgerCategoryTotal[] }>();
@@ -87,7 +76,8 @@ export default function StatsScreen() {
   const dailyValues = Array.from({ length: daysInMonth }, (_, index) => {
     const date = new Date(month.getFullYear(), month.getMonth(), index + 1, 12);
     const key = localDateKey(date);
-    return { day: index + 1, key, amountMinor: dailyExpense.get(key) ?? 0 };
+    const total = totalsByDay.get(key);
+    return { day: index + 1, key, amountMinor: total?.expenseMinor ?? 0, income: total?.incomeMinor ?? 0 };
   });
   const maxDaily = Math.max(...dailyValues.map((item) => item.amountMinor), 1);
   const maxDay = dailyValues.reduce(
@@ -95,20 +85,15 @@ export default function StatsScreen() {
     dailyValues[0] ?? { day: 1, key: '', amountMinor: 0 },
   );
   const summary = info?.summary;
-  const expense = summary?.expenseMinor ?? 0;
-  const previousExpense = info?.previousSummary.expenseMinor ?? 0;
-  const daysElapsed =
-    month.getFullYear() === today.getFullYear() && month.getMonth() === today.getMonth()
-      ? Math.max(1, today.getDate())
-      : daysInMonth;
-  const dailyAverage = Math.round(expense / Math.max(1, daysElapsed));
-  const comparison =
-    previousExpense === 0
-      ? '上月无记录'
-      : `较上月 ${expense >= previousExpense ? '+' : ''}${(((expense - previousExpense) / previousExpense) * 100).toFixed(0)}%`;
+  const currentMonth = viewMonth === localDateKey(new Date()).slice(0, 7);
+  const through = info?.metrics.comparisonThroughDay;
+  const percent = info?.metrics.comparison.percent;
+  const comparison = percent == null ? '没有支出' : percent === 0 ? '持平' : `${percent > 0 ? '+' : ''}${percent}%`;
+  const dailyAverage = info?.metrics.dailyAverageMinor ?? 0;
+  const openDay = (day: string) => router.push({ pathname: '/search', params: { startDate: day, endDate: day } });
   const reviewEntry = (
     <Pressable
-      accessibilityLabel="查看本月回顾"
+      accessibilityLabel={`查看${formatMonth(month)}回顾`}
       onPress={() =>
         router.push({
           pathname: '/review',
@@ -124,8 +109,8 @@ export default function StatsScreen() {
         <Text style={styles.reviewEntryMarkText}>月</Text>
       </View>
       <View style={styles.reviewEntryCopy}>
-        <Text style={styles.reviewEntryTitle}>这个月，过得怎么样？</Text>
-        <Text style={styles.reviewEntryBody}>用一分钟回看消费轮廓，生成隐私安全月卡</Text>
+        <Text style={styles.reviewEntryTitle}>{month.getMonth() + 1} 月回顾</Text>
+        <Text style={styles.reviewEntryBody}>查看收支亮点，生成隐藏金额的分享卡</Text>
       </View>
       <Icon name="chevron-right" size={17} color={colors.blushDeep} />
     </Pressable>
@@ -135,7 +120,7 @@ export default function StatsScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.eyebrow}>MONTH IN REVIEW</Text>
+          <Text style={styles.eyebrow}>声账 · 收支统计</Text>
           <Text style={styles.title}>读懂每一笔</Text>
         </View>
         <View style={styles.monthControl}>
@@ -146,6 +131,9 @@ export default function StatsScreen() {
           <Pressable onPress={() => changeMonth(nextMonth)} style={styles.monthArrow} accessibilityLabel="下个月">
             <Icon name="chevron-right" size={18} color={colors.inkSecondary} />
           </Pressable>
+          {!currentMonth ? <Pressable accessibilityRole="button" style={styles.dateToggle} onPress={() => changeMonth(goToCurrentMonth)}>
+            <Text style={styles.detailActionText}>回到本月</Text>
+          </Pressable> : null}
         </View>
       </View>
 
@@ -162,16 +150,18 @@ export default function StatsScreen() {
           <>
             <View style={styles.empty}>
               <Text style={styles.emptyMark}>○</Text>
-              <Text style={styles.emptyTitle}>这个月还没有账单</Text>
-              <Text style={styles.emptyBody}>记下一笔后，这里会长出你的消费轮廓。</Text>
+              <Text style={styles.emptyTitle}>{formatMonth(month)}还没有账单</Text>
+              <Pressable accessibilityRole="button" style={styles.detailAction} onPress={() => router.push({ pathname: '/entry', params: { viewMonth } })}>
+                <Text style={styles.detailActionText}>{currentMonth ? '手动记一笔' : '手动记一笔，记得选择日期'}</Text>
+              </Pressable>
             </View>
             {reviewEntry}
           </>
         ) : (
           <>
             <View style={styles.totalCard}>
-              <Text style={styles.totalLabel}>本月支出</Text>
-              <Text style={styles.total}>¥{formatCents(summary.expenseMinor)}</Text>
+              <Text style={styles.totalLabel}>{currentMonth ? '本月' : formatMonth(month)}支出</Text>
+              <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit>¥{formatCents(summary.expenseMinor)}</Text>
               <Text style={styles.totalMeta}>
                 收入 ¥{formatCents(summary.incomeMinor)} · 结余 ¥{formatCents(summary.balanceMinor)}
               </Text>
@@ -181,12 +171,12 @@ export default function StatsScreen() {
 
             <View style={styles.metricRow}>
               <View style={styles.metric}>
-                <Text style={styles.metricLabel}>较上月</Text>
-                <Text style={styles.metricValue}>{comparison}</Text>
+                <Text style={styles.metricLabel}>{percent == null ? (through ? '上月同期' : '上月') : through ? '较上月同期' : '较上月'}</Text>
+                <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1}>{comparison}</Text>
               </View>
               <View style={styles.metric}>
                 <Text style={styles.metricLabel}>日均支出</Text>
-                <Text style={styles.metricValue}>¥{formatCents(dailyAverage)}</Text>
+                <Text style={styles.metricValue} adjustsFontSizeToFit numberOfLines={1}>¥{formatCents(dailyAverage)}</Text>
               </View>
               <View style={styles.metric}>
                 <Text style={styles.metricLabel}>最高一天</Text>
@@ -196,16 +186,30 @@ export default function StatsScreen() {
               </View>
             </View>
 
+            {through ? <Text style={styles.periodHint}>同期对比按两个月的 1 日至 {through} 日计算</Text> : null}
             <View style={styles.card}>
               <View style={styles.cardHeading}>
-                <Text style={styles.cardTitle}>每日支出</Text>
-                <Text style={styles.cardHint}>{daysInMonth} 天</Text>
+                <Text style={styles.cardTitle}>{showDays ? '每日收支' : '每日支出'}</Text>
+                <Pressable accessibilityRole="button" onPress={() => { setShowDays(!showDays); setSelectedDayKey(null); }} style={styles.dateToggle}>
+                  <Text style={styles.detailActionText}>{showDays ? '看图表' : '按日查账'}</Text>
+                </Pressable>
               </View>
+              {showDays ? dailyValues.filter(day => day.amountMinor || day.income).reverse().map(day => (
+                <Pressable key={day.key} onPress={() => openDay(day.key)} accessibilityRole="button" style={styles.dailyRow}>
+                  <Text style={styles.cardTitle}>{day.day} 日</Text>
+                  <View style={styles.dailyAmounts}>
+                    {day.income ? <Text style={styles.incomeAmount}>收 ¥{formatCents(day.income)}</Text> : null}
+                    {day.amountMinor ? <Text style={styles.dayTransactionAmount}>支 ¥{formatCents(day.amountMinor)}</Text> : null}
+                  </View>
+                  <Icon name="chevron-right" size={15} color={colors.inkSecondary} />
+                </Pressable>
+              )) : <>
               <View style={styles.chart}>
                 {dailyValues.map((item) => (
                   <Pressable
-                    accessibilityLabel={`${item.day}日支出${formatCents(item.amountMinor)}元`}
-                    disabled={item.amountMinor === 0}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.day}日支出${formatCents(item.amountMinor)}元，收入${formatCents(item.income)}元`}
+                    disabled={!item.amountMinor && !item.income}
                     key={item.day}
                     onPress={() =>
                       setSelectedDayKey((current) => (current === item.key ? null : item.key))
@@ -220,9 +224,9 @@ export default function StatsScreen() {
                         styles.bar,
                         {
                           height: Math.max(3, Math.round((item.amountMinor / maxDaily) * 104)),
-                          opacity: item.amountMinor > 0 ? 1 : 0.22,
+                          opacity: item.amountMinor > 0 || item.income > 0 ? 1 : 0.22,
                           backgroundColor:
-                            selectedDayKey === item.key ? colors.blushDeep : colors.blush,
+                            selectedDayKey === item.key ? colors.blushDeep : !item.amountMinor && item.income ? colors.income : colors.blush,
                         },
                       ]}
                     />
@@ -234,6 +238,8 @@ export default function StatsScreen() {
                 <Text style={styles.axisText}>15日</Text>
                 <Text style={styles.axisText}>{daysInMonth}日</Text>
               </View>
+              <Text style={styles.periodHint}>点选日期看明细，绿色短线代表当天只有收入</Text>
+              </>}
 
               {selectedDayKey ? (
                 <View style={styles.dayDetail}>
@@ -260,23 +266,21 @@ export default function StatsScreen() {
                   {dayDetails.snapshot?.rows.map((row) => {
                     const entry = describeLedgerEntry(row, categoryMap);
                     return (
-                      <View key={entry.id} style={styles.dayTransaction}>
+                      <Pressable key={entry.id} style={styles.dayTransaction} accessibilityRole="button"
+                        onPress={() => router.push({ pathname: '/entry', params: { id: entry.id, viewMonth } })}>
                         <Text style={styles.dayTransactionName} numberOfLines={2}>
                           {entry.note || entry.subcategoryName || entry.categoryName}
                         </Text>
                         <Text style={[styles.dayTransactionAmount, entry.type === 'income' && styles.incomeAmount]}>
                           {entry.type === 'income' ? '+' : '−'}¥{formatCents(entry.amountMinor)}
                         </Text>
-                      </View>
+                      </Pressable>
                     );
                   })}
-                  {dayDetails.snapshot?.nextCursor ? (
+                  {dayDetails.snapshot?.rows.length ? (
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => router.push({
-                        pathname: '/search',
-                        params: { startDate: selectedDayKey, endDate: selectedDayKey },
-                      })}
+                      onPress={() => openDay(selectedDayKey)}
                       style={styles.detailAction}
                     >
                       <Text style={styles.detailActionText}>查看当天全部账单</Text>
@@ -292,6 +296,7 @@ export default function StatsScreen() {
                 <Text style={styles.cardTitle}>花在了哪里</Text>
                 <Text style={styles.cardHint}>按一级分类</Text>
               </View>
+              {!topCategories.length ? <Text style={styles.periodHint}>这个月只有收入，暂无支出分类。</Text> : null}
               {topCategories.map((item) => {
                 const category = categoryMap.get(item.categoryId);
                 const share = summary.expenseMinor > 0 ? item.amountMinor / summary.expenseMinor : 0;
@@ -377,8 +382,9 @@ export default function StatsScreen() {
 
       <BottomDock
         active="stats"
+        month={viewMonth}
         voiceActive={voice.phase === 'recording'}
-        onVoiceStart={() => void voice.startHold()}
+        onVoiceStart={() => void voice.startHold(viewMonth)}
         onVoiceModeChange={voice.setGestureMode}
         onVoiceEnd={voice.endHold}
         onVoiceManual={() => {
@@ -386,24 +392,6 @@ export default function StatsScreen() {
           router.push({ pathname: '/entry', params: { viewMonth } });
         }}
       />
-      <VoiceCaptureOverlay
-        phase={voice.phase}
-        transcript={voice.transcript}
-        error={voice.error}
-        recovery={voice.recovery}
-        cancelArmed={voice.cancelArmed}
-        manualArmed={voice.manualArmed}
-        audioLevel={voice.audioLevel}
-        onAllowMicrophone={() => void voice.allowMicrophone()}
-        onRetry={voice.retryVoiceRecovery}
-        onManualFallback={openManualRecovery}
-        onDismiss={voice.dismissOverlay}
-      />
-      <MissingAmountSheet />
-      <VoiceResultSheet onSaved={() => {
-        refresh();
-        dayDetails.refresh();
-      }} />
     </SafeAreaView>
   );
 }
@@ -445,6 +433,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   monthText: {
+    flexShrink: 1,
     color: colors.inkSecondary,
     fontSize: 12,
     fontWeight: '600',
@@ -521,8 +510,8 @@ const styles = StyleSheet.create({
   },
   reviewEntryBody: {
     marginTop: 3,
-    color: colors.inkTertiary,
-    fontSize: 9,
+    color: colors.inkSecondary,
+    fontSize: 11,
   },
   metric: {
     flex: 1,
@@ -534,8 +523,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   metricLabel: {
-    color: colors.inkTertiary,
-    fontSize: 9,
+    color: colors.inkSecondary,
+    fontSize: 11,
   },
   metricValue: {
     marginTop: 6,
@@ -566,6 +555,11 @@ const styles = StyleSheet.create({
     color: colors.inkTertiary,
     fontSize: 10,
   },
+  periodHint: { color: colors.inkSecondary, fontSize: 11, lineHeight: 17, marginTop: spacing.sm },
+  dateToggle: { minHeight: 44, minWidth: 54, justifyContent: 'center', alignItems: 'center' },
+  dailyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 54,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  dailyAmounts: { flex: 1, alignItems: 'flex-end', gap: 2, paddingVertical: spacing.sm },
   chart: {
     height: 120,
     flexDirection: 'row',
@@ -575,6 +569,7 @@ const styles = StyleSheet.create({
   },
   barColumn: {
     flex: 1,
+    height: '100%',
     alignItems: 'stretch',
     justifyContent: 'flex-end',
     borderRadius: 3,
@@ -594,7 +589,7 @@ const styles = StyleSheet.create({
   },
   axisText: {
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 11,
   },
   dayDetail: {
     marginTop: spacing.lg,
@@ -619,7 +614,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dayTransaction: {
-    minHeight: 38,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -671,15 +666,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   categoryNameRow: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   categoryHint: {
     color: colors.inkTertiary,
-    fontSize: 8,
+    fontSize: 11,
   },
   categoryName: {
+    flexShrink: 1,
     color: colors.ink,
     fontSize: 12,
     fontWeight: '600',

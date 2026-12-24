@@ -89,13 +89,6 @@ class ScreenCaptureModule : Module() {
       PendingCaptureStore.readMap(context)
     }
 
-    AsyncFunction("recognizeCaptureImage").Coroutine { captureId: String ->
-      val capture = PendingCaptureStore.read(context)
-      require(capture?.captureId == captureId) { "待处理账单已失效" }
-      val path = capture.screenshotPath
-      if (path == null) "" else ScreenOcrProcessor.recognize(File(path))
-    }
-
     AsyncFunction("prepareCaptureImage").Coroutine { captureId: String ->
       withContext(Dispatchers.IO) {
         val capture = PendingCaptureStore.read(context)

@@ -10,6 +10,8 @@ data class OverlaySaveInput(
   val categoryId: String, val occurredAt: String, val note: String
 )
 
+enum class OverlaySaveResult { INSERTED, EXISTING, DELETED, CONFLICT }
+
 object OverlayLedger {
   private fun open(context: Context, settings: OverlaySettings): SQLiteDatabase {
     val file = OverlayConfiguration.privateDatabaseFile(context, settings.databasePath)
@@ -41,22 +43,30 @@ object OverlayLedger {
    * Commits a bill the user already confirmed. The draft came from the card,
    * not from the live window, so a later window change must not roll it back.
    */
-  fun save(context: Context, settings: OverlaySettings, input: OverlaySaveInput) {
+  fun save(context: Context, settings: OverlaySettings, input: OverlaySaveInput): OverlaySaveResult {
     require(input.captureId.isNotBlank() && input.captureId.length <= 100) { "本次记账已失效" }
     require(OverlayBillRules.validatedAmount(input.amountMinor) != null) { "请填写大于 0 的金额" }
     val occurredAt = requireNotNull(OverlayBillRules.utcDate(input.occurredAt)) { "请填写有效时间" }
     open(context, settings).use { db ->
       db.beginTransactionNonExclusive()
       try {
-        db.rawQuery("SELECT source, deleted_at FROM transactions WHERE id = ?", arrayOf(input.captureId)).use { cursor ->
+        val selected = requireNotNull(OverlayBillRules.categorySelection(input.categoryId, input.type, categories(db))) { "分类已变更，请重新选择" }
+        db.rawQuery("""SELECT source, deleted_at, type, amount_minor, currency, category_id,
+          subcategory_id, occurred_at, note FROM transactions WHERE id = ?""", arrayOf(input.captureId)).use { cursor ->
           if (cursor.moveToFirst()) {
-            check(cursor.getString(0) == "screen" && cursor.isNull(1)) { "这笔记录已删除，请重新触发记账" }
-            // A repeated click reports success without changing a previously written record.
+            val outcome = when {
+              cursor.getString(0) != "screen" -> OverlaySaveResult.CONFLICT
+              !cursor.isNull(1) -> OverlaySaveResult.DELETED
+              cursor.getString(2) == input.type && cursor.getLong(3) == input.amountMinor.toLong() &&
+                cursor.getString(4) == "CNY" && cursor.getString(5) == selected.rootId &&
+                cursor.getString(6) == selected.childId && OverlayBillRules.utcDate(cursor.getString(7)) == occurredAt &&
+                cursor.getString(8) == input.note.trim().take(200) -> OverlaySaveResult.EXISTING
+              else -> OverlaySaveResult.CONFLICT
+            }
             db.setTransactionSuccessful()
-            return
+            return outcome
           }
         }
-        val selected = requireNotNull(OverlayBillRules.categorySelection(input.categoryId, input.type, categories(db))) { "分类已变更，请重新选择" }
         val now = requireNotNull(OverlayBillRules.utcDate(Instant.now().toString()))
         val row = ContentValues().apply {
           put("id", input.captureId); put("type", input.type); put("amount_minor", input.amountMinor)
@@ -70,6 +80,7 @@ object OverlayLedger {
         val backup = ContentValues().apply { put("status", "pending") }
         check(db.update("backup_state", backup, "id = 1", null) == 1) { "账本备份状态异常，请打开声账后重试" }
         db.setTransactionSuccessful()
+        return OverlaySaveResult.INSERTED
       } finally { db.endTransaction() }
     }
   }

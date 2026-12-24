@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { pickBackupFile, shareTextFile } from './dataSafetyFiles';
+import { pickBackupFile, readImportFile, shareTextFile } from './dataSafetyFiles';
 
 const io = vi.hoisted(() => ({
   pick: vi.fn(), remove: vi.fn(), read: vi.fn(), write: vi.fn(), share: vi.fn(),
@@ -20,11 +20,23 @@ vi.mock('expo-file-system', () => ({
     create() { this.exists = true; }
     delete() { io.remove(this.uri); this.exists = false; }
     text = io.read;
+    bytes = io.read;
     write = io.write;
   },
 }));
 
 beforeEach(() => vi.resetAllMocks());
+
+it('cleans import copies after reading, size rejection and I/O failure without deleting originals', async () => {
+  const uri = 'file:///cache/DocumentPicker/import.csv';
+  const bytes = new Uint8Array([65]);
+  io.read.mockResolvedValueOnce(bytes).mockRejectedValueOnce(new Error('read')).mockResolvedValueOnce(bytes);
+  expect(await readImportFile({ uri, size: 1 })).toEqual(bytes);
+  await expect(readImportFile({ uri, size: 6 * 1024 * 1024 })).rejects.toThrow('5 MB');
+  await expect(readImportFile({ uri, size: 1 })).rejects.toThrow('read');
+  await readImportFile({ uri: 'content://shared/import.csv', size: 1 });
+  expect(io.remove.mock.calls).toEqual([[uri], [uri], [uri]]);
+});
 
 it('leaves the selected source and files outside the picker cache intact', async () => {
   io.read.mockResolvedValue('example');

@@ -34,18 +34,6 @@ function nativeErrorCode(error: unknown): number | null {
   return typeof code === 'number' && Number.isInteger(code) ? code & 0xff : null;
 }
 
-export function voiceSaveErrorMessage(
-  error: unknown,
-  fallback = DEFAULT_SAVE_ERROR_MESSAGE,
-): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === 'object' && error !== null) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === 'string' && message.trim()) return message;
-  }
-  return fallback;
-}
-
 export function classifyVoiceSaveDatabaseError(error: unknown): VoiceSaveErrorCode {
   const primaryCode = nativeErrorCode(error);
   if (primaryCode === 5 || primaryCode === 6) return 'database_busy';
@@ -76,13 +64,15 @@ export function classifyVoiceSaveDatabaseError(error: unknown): VoiceSaveErrorCo
 }
 
 export function voiceSaveDatabaseError(error: unknown): VoiceSaveError {
-  return new VoiceSaveError(
-    classifyVoiceSaveDatabaseError(error),
-    voiceSaveErrorMessage(error),
-  );
+  const code = classifyVoiceSaveDatabaseError(error);
+  const message = code === 'database_busy' ? '账本正在更新，请稍后重试。'
+    : code === 'database_constraint' ? '这次未新增账单。请先核对账本，避免重复记账。'
+    : code === 'database_storage' ? '无法写入本机账本，请检查存储空间后重试。'
+    : DEFAULT_SAVE_ERROR_MESSAGE;
+  return new VoiceSaveError(code, message);
 }
 
 export function normalizedVoiceSaveError(error: unknown): VoiceSaveError {
   if (error instanceof VoiceSaveError) return error;
-  return new VoiceSaveError('unknown', voiceSaveErrorMessage(error));
+  return new VoiceSaveError('unknown', DEFAULT_SAVE_ERROR_MESSAGE);
 }

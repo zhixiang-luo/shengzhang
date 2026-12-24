@@ -6,7 +6,7 @@ import { resolveVoiceDraftEntries } from './voiceMapping';
 
 it('finds a renamed fallback by its stable ID without choosing an archived category', () => {
   const fallback = { ...categories[2]!, id: 'expense-other', name: '杂项' };
-  const response = { requestId: 'test', transcript: 'fixture', latencyMs: 1,
+  const response = { requestId: 'test', transcript: '饮料五元', latencyMs: 1,
     entries: [{ type: 'expense' as const, amountMinor: 500 }], unresolvedFields: [] };
   expect(resolveVoiceDraftEntries(response, [fallback])[0]?.categoryId).toBe('expense-other');
   expect(() => resolveVoiceDraftEntries(response, [{ ...fallback, isArchived: true }])).toThrow();
@@ -108,7 +108,7 @@ describe('resolveVoiceDraftEntries', () => {
         { type: 'expense', amountMinor: 1200, categoryPath: ['餐饮'], note: '早饭' },
         { type: 'expense', amountMinor: 3000, categoryPath: ['其他'], note: '打车' },
         { type: 'expense', note: '买书' },
-      ]),
+      ], '早饭十二，打车三十，买书'),
       categories,
     );
 
@@ -121,7 +121,7 @@ describe('resolveVoiceDraftEntries', () => {
       response([
         { type: 'expense', note: '买书' },
         { type: 'expense', amountMinor: 1200, categoryPath: ['餐饮'], note: '早饭' },
-      ]),
+      ], '买书，早饭十二'),
       categories,
     );
 
@@ -155,7 +155,7 @@ describe('resolveVoiceDraftEntries', () => {
 
   it('falls back to the catch-all category when the spoken one does not exist', () => {
     const [draft] = resolveVoiceDraftEntries(
-      response([{ type: 'expense', amountMinor: 4500, categoryPath: ['不存在'], note: '买书' }]),
+      response([{ type: 'expense', amountMinor: 4500, categoryPath: ['不存在'], note: '买书' }], '买书45'),
       categories,
     );
 

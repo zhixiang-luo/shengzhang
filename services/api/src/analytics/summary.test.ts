@@ -164,3 +164,18 @@ describe('summarizeAnalytics', () => {
     ]);
   });
 });
+
+it('separates old provider latency from release-to-commit and visible timing', () => {
+  const day = '2026-12-01T00:00:00.000Z';
+  const summary = summarizeAnalytics([
+    event('voice_completed', 'a', day, { durationMs: 25 }),
+    event('voice_saved', 'a', day, { entryCount: 2 }),
+    event('voice_auto_saved', 'a', day, { durationMs: 508, finalMs: 134, parsedMs: 500 }),
+    event('voice_result_visible', 'a', day, { durationMs: 799 }),
+  ]);
+  expect(summary.voiceLatencyP95Ms).toBe(25);
+  expect(summary.voiceTiming).toMatchObject({
+    final: { p95: 134 }, parsed: { p95: 500 }, committed: { samples: 1, p50: 508 }, visible: { p95: 799 },
+  });
+  expect(summary.voiceSaved).toBe(1);
+});

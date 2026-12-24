@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'expo-crypto';
 
 import type { AppDatabase } from './schema-types';
-import { categories } from './schema';
+import { backupState, categories } from './schema';
 
 export type CategoryRow = typeof categories.$inferSelect;
 
@@ -58,21 +58,24 @@ export function createCategory(db: AppDatabase, input: CreateCategoryInput): Cat
   const sortOrder =
     siblings.reduce((maximum, category) => Math.max(maximum, category.sortOrder), -1) + 1;
 
-  db.insert(categories)
-    .values({
-      id,
-      name,
-      type: input.type,
-      parentId: input.parentId,
-      icon: input.icon?.trim() || parent?.icon || 'other',
-      color: parent?.color ?? input.color,
-      sortOrder,
-      isPreset: false,
-      isArchived: false,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+  db.transaction((tx) => {
+    tx.update(backupState).set({ status: 'pending' }).where(eq(backupState.id, 1)).run();
+    tx.insert(categories)
+      .values({
+        id,
+        name,
+        type: input.type,
+        parentId: input.parentId,
+        icon: input.icon?.trim() || parent?.icon || 'other',
+        color: parent?.color ?? input.color,
+        sortOrder,
+        isPreset: false,
+        isArchived: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+  });
 
   const created = findCategory(db, id);
   if (!created) throw new Error('分类创建失败');
@@ -98,14 +101,17 @@ export function updateCategory(
   );
   if (duplicate) throw new Error('同级分类里已经有这个名字');
 
-  db.update(categories)
-    .set({
-      name,
-      icon: input.icon?.trim() || category.icon,
-      updatedAt: new Date().toISOString(),
-    })
-    .where(eq(categories.id, id))
-    .run();
+  db.transaction((tx) => {
+    tx.update(backupState).set({ status: 'pending' }).where(eq(backupState.id, 1)).run();
+    tx.update(categories)
+      .set({
+        name,
+        icon: input.icon?.trim() || category.icon,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(categories.id, id))
+      .run();
+  });
 }
 
 export function renameCategory(db: AppDatabase, id: string, nextName: string) {
@@ -121,6 +127,7 @@ export function setCategoryArchived(db: AppDatabase, id: string, archived: boole
     : [category.id, ...listCategories(db, true).filter((item) => item.parentId === category.id).map((item) => item.id)];
 
   db.transaction((tx) => {
+    tx.update(backupState).set({ status: 'pending' }).where(eq(backupState.id, 1)).run();
     ids.forEach((categoryId) => {
       tx.update(categories)
         .set({ isArchived: archived, updatedAt: now })
@@ -169,6 +176,7 @@ export function reorderCategorySiblings(db: AppDatabase, orderedIds: string[]): 
 
   const now = new Date().toISOString();
   db.transaction((tx) => {
+    tx.update(backupState).set({ status: 'pending' }).where(eq(backupState.id, 1)).run();
     finalOrder.forEach((category, index) => {
       tx.update(categories)
         .set({ sortOrder: index, updatedAt: now })

@@ -134,15 +134,17 @@ export default function ScreenCaptureScreen() {
     capture.stopRecognition();
     Keyboard.dismiss();
     try {
-      if (!demo) createScreenTransaction(db, {
+      const result = demo ? null : createScreenTransaction(db, {
         captureId: ready.capture.captureId, type: draft.type, amountMinor,
         categoryId: draft.categoryId, subcategoryId: draft.subcategoryId,
         occurredAt: draft.occurredAt, note: draft.note,
       });
+      if (result?.status === 'deleted') throw new Error('原账单已删除，本次没有新增。需要重记时请重新截图。');
+      if (result?.status === 'conflict') throw new Error('原账单已有变动，本次没有覆盖。请回到账本核对。');
       savedRef.current = true;
-      if (!demo) trackAnalyticsEvent('quick_capture_saved', { entryCount: 1 });
+      if (result?.status === 'inserted') trackAnalyticsEvent('quick_capture_saved', { entryCount: 1 });
       await capture.discard().catch(() => undefined);
-      if (Platform.OS === 'android') ToastAndroid.show(demo ? '预览完成，不会入账' : '已记好这笔', ToastAndroid.SHORT);
+      if (Platform.OS === 'android') ToastAndroid.show(demo ? '预览完成，不会入账' : result?.status === 'existing' ? '这笔已在账本中，没有重复保存' : '已记好这笔', ToastAndroid.SHORT);
       close();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '保存失败，请重试');

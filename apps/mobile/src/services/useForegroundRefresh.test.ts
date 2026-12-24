@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppState } from 'react-native';
 
-import { useForegroundRefresh } from './useForegroundRefresh';
+import { refreshAfterVoiceWrite, useForegroundRefresh } from './useForegroundRefresh';
 
 const boundary = vi.hoisted(() => ({
   focus: null as (() => (() => void)) | null,
@@ -68,6 +68,21 @@ afterEach(() => {
 });
 
 describe('foreground ledger refresh', () => {
+  it('notifies both active stats readers after a voice write and drops blurred readers', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    useForegroundRefresh(first);
+    const blur = boundary.focus!();
+    useForegroundRefresh(second);
+    const blurSecond = boundary.focus!();
+    refreshAfterVoiceWrite();
+    blur();
+    refreshAfterVoiceWrite();
+    blurSecond();
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(3);
+  });
+
   it('reads a transaction saved outside the app when the app becomes active again', () => {
     let ledgerCount = 0;
     let displayedCount = -1;

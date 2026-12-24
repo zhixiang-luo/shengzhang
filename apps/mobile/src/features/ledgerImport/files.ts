@@ -3,7 +3,7 @@ import { parseAmountInput } from '@shengzhang/domain';
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORT_ROWS, MAX_IMPORT_COLUMNS, MAX_IMPORT_CELL } from './limits';
 import { readWorkbook } from './xlsx';
 
-export type ImportSheet = { name: string; rows: string[][] };
+export type ImportSheet = { name: string; rows: string[][]; csv?: true };
 export type ImportRow = {
   row: number;
   type: 'expense' | 'income';
@@ -117,7 +117,7 @@ export function parseImportFile(name: string, bytes: Uint8Array): ImportSheet[] 
   const text = decodeCsv(bytes);
   const rows = ext === 'json' ? readJson(text) : readCsv(text);
   if (!rows.some((row) => row.some((cell) => cell.trim()))) throw new Error('文件中没有数据');
-  return [{ name, rows }];
+  return [{ name, rows, ...(ext === 'csv' ? { csv: true as const } : {}) }];
 }
 
 function occurrence(date: string, time: string): string {
@@ -215,6 +215,12 @@ export function normalizeImportRows(
   for (let i = headerIndex + 1; i < sheet.rows.length; i++) {
     const cells = sheet.rows[i];
     if (!cells.some((cell) => cell.trim())) continue;
+    // A stray comma can split the amount and shift every later field, including
+    // the external ID. Sparse XLSX rows legitimately omit trailing blank cells.
+    if (sheet.csv && cells.length !== sheet.rows[headerIndex].length) {
+      invalid.push({ row: i + 1, reason: '列数与表头不一致。请检查金额或备注中的逗号，用英文双引号包住含逗号的内容。' });
+      continue;
+    }
     const get = (field: keyof ImportMapping) => (cells[mapping[field] ?? -1] ?? '').trim();
     try {
       const currency = get('currency').toUpperCase();

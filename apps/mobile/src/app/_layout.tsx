@@ -7,6 +7,9 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { BootContentReady, BootExperience } from '../components/BootExperience';
+import { MissingAmountSheet } from '../components/MissingAmountSheet';
+import { VoiceResultSheet } from '../components/VoiceResultSheet';
+import { VoiceSessionProvider } from '../features/voice/VoiceSessionProvider';
 import { ScreenOverlayConfigurationSync } from '../components/ScreenOverlayConfigurationSync';
 import { UpdateProvider } from '../components/UpdateProvider';
 import { DatabaseProvider } from '../db/DatabaseProvider';
@@ -53,6 +56,7 @@ export default function RootLayout() {
                 <DatabaseProvider>
                   <ScreenOverlayConfigurationSync />
                   <StatusBar style="dark" />
+                  <VoiceSessionProvider>
                   <Stack
                     screenOptions={{
                       headerShown: false,
@@ -76,6 +80,10 @@ export default function RootLayout() {
                       options={{ animation: 'slide_from_bottom', presentation: 'modal' }}
                     />
                   </Stack>
+                  </VoiceSessionProvider>
+                  {/* A navigation transition may keep both ledger and stats mounted. */}
+                  <MissingAmountSheet />
+                  <VoiceResultSheet />
                   <BootContentReady />
                 </DatabaseProvider>
               </SQLiteProvider>

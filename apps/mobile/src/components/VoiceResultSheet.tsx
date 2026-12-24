@@ -1,72 +1,27 @@
 import { formatCents, summarizeAmounts } from '@shengzhang/domain';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDatabase } from '../db/DatabaseProvider';
-import { createVoiceBatch, softDeleteVoiceBatch } from '../db/transactionRepository';
-import { normalizedVoiceSaveError } from '../db/voiceSaveError';
-import { trackAnalyticsEvent } from '../services/analytics';
-import { useVoiceResultStore } from '../stores/voiceResultStore';
-import {
-  attachSavedVoiceTransactionIds,
-  voiceDateLabels,
-  type SavedVoiceEntry,
-} from '../features/voice/voiceResultEditing';
+import { UNDO_MS, useVoiceResultStore } from '../stores/voiceResultStore';
+import { voiceDateLabels } from '../features/voice/voiceResultEditing';
 import { colors, spacing, typography } from '../theme/tokens';
 import { AnimatedSheetModal } from './AnimatedSheetModal';
 import { Icon } from './Icon';
 
-type SaveState = 'saving' | 'saved' | 'failed';
-
-export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
+export function VoiceResultSheet() {
   const db = useDatabase();
   const insets = useSafeAreaInsets();
-  const result = useVoiceResultStore((state) => state.result);
-  const clear = useVoiceResultStore((state) => state.clear);
-  const savingRef = useRef(false);
-  const autoSavedRequestRef = useRef<string | null>(null);
+  const { receipt, clear, retry, opened, undo } = useVoiceResultStore();
+  const result = receipt?.result;
+  const requestId = result?.requestId;
+  const saveState = receipt?.status;
+  const error = receipt?.error;
   const [openedRequest, setOpenedRequest] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<SaveState>('saving');
-  const [error, setError] = useState<string | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
-  const [savedEntries, setSavedEntries] = useState<SavedVoiceEntry[]>([]);
   const [pendingEditId, setPendingEditId] = useState<string | null>(null);
-
-  const saveBatch = useCallback(() => {
-    if (!result || savingRef.current) return;
-    savingRef.current = true;
-    setSaveState('saving');
-    setError(null);
-    let didSave = false;
-    try {
-      const transactionIds = createVoiceBatch(db, result);
-      setSavedEntries(attachSavedVoiceTransactionIds(result.entries, transactionIds));
-      didSave = true;
-    } catch (caught) {
-      const saveError = normalizedVoiceSaveError(caught);
-      setSaveState('failed');
-      setError(saveError.message);
-      trackAnalyticsEvent('voice_failed', {
-        reason: 'save_failed',
-        errorCode: saveError.code,
-      });
-    } finally {
-      savingRef.current = false;
-    }
-    if (!didSave) return;
-
-    setSaveState('saved');
-    trackAnalyticsEvent('voice_saved', { entryCount: result.entries.length });
-    try {
-      onSaved();
-    } catch {
-      // The batch is already committed; the next focus event will reload the ledger.
-    }
-  }, [db, onSaved, result]);
-
-  const requestId = result?.requestId ?? null;
 
   useEffect(() => {
     if (!requestId) return;
@@ -75,51 +30,32 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
   }, [requestId]);
 
   useEffect(() => {
-    if (!requestId) {
-      autoSavedRequestRef.current = null;
-      return;
-    }
-    if (autoSavedRequestRef.current === requestId) return;
-    autoSavedRequestRef.current = requestId;
-    saveBatch();
-  }, [requestId, saveBatch]);
-
-  useEffect(() => {
-    if (!sheetVisible || !requestId || openedRequest !== requestId || saveState !== 'saved' || error) return;
-    const timer = setTimeout(() => setSheetVisible(false), 8_000);
+    if (!sheetVisible || !requestId || openedRequest !== requestId ||
+        (saveState !== 'saved' && saveState !== 'existing')) return;
+    opened(requestId);
+    const start = useVoiceResultStore.getState().receipt?.openedAt;
+    if (start == null || error) return;
+    const timer = setTimeout(() => setSheetVisible(false), Math.max(0, start + UNDO_MS - performance.now()));
     return () => clearTimeout(timer);
-  }, [sheetVisible, requestId, openedRequest, saveState, error]);
+  }, [sheetVisible, requestId, openedRequest, saveState, error, opened]);
 
-  if (!result) return null;
+  if (!receipt || !result || !requestId) return null;
 
   const summary = summarizeAmounts(result.entries);
   const dates = voiceDateLabels(result.entries);
   const totalMinor = summary.balanceMinor;
-  const isSaving = saveState === 'saving';
-  const isSaved = saveState === 'saved';
-  const title = isSaving
-    ? '正在记好'
-    : isSaved
-      ? result.entries.length > 1
-        ? `已记好 ${result.entries.length} 笔`
-        : '已记好'
-      : '这几笔还没保存';
-  const hint = isSaving
-    ? '正在写入本机账本'
-    : isSaved
-      ? '点一笔可修改；8 秒内可整批撤销'
-      : '本机账本没有改变，可以重试';
-
-  const close = () => {
-    if (!isSaving) setSheetVisible(false);
-  };
+  const isSaved = saveState !== 'failed';
+  const title = !isSaved ? '保存未完成' : saveState === 'undone' ? '已撤销'
+    : result.entries.length > 1 ? '已记好 ' + result.entries.length + ' 笔' : '已记好';
+  const hint = saveState === 'existing' ? '这组账单已保存，没有重复记账。点一笔可修改。'
+    : isSaved ? '点一笔可修改，8 秒内可整批撤销' : '关闭后可回到账本核对';
+  const close = () => setSheetVisible(false);
 
   const handleClosed = () => {
     const editId = pendingEditId;
     setOpenedRequest(null);
     setPendingEditId(null);
-    setSavedEntries([]);
-    clear();
+    clear(requestId);
     if (editId) {
       requestAnimationFrame(() => {
         router.push({ pathname: '/entry', params: { id: editId } });
@@ -139,11 +75,11 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
           <View style={styles.handle} />
           <View style={styles.heading}>
             <View style={styles.check}>
-              <Icon name="check" size={24} color={colors.surface} strokeWidth={2.3} />
+              <Icon name={isSaved ? 'check' : 'mic'} size={24} color={colors.surface} strokeWidth={2.3} />
             </View>
             <View style={styles.headingCopy}>
               <Text style={styles.title}>{title}</Text>
-              <Text style={styles.subtitle}>“{result.transcript}”</Text>
+              <Text numberOfLines={3} style={styles.subtitle}>“{result.transcript}”</Text>
             </View>
             <View style={styles.totalWrap}>
               <Text style={styles.totalLabel}>{summary.incomeMinor && summary.expenseMinor ? '净变化' : '合计'}</Text>
@@ -155,7 +91,7 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
 
           <ScrollView style={styles.entries} showsVerticalScrollIndicator={false}>
             {result.entries.map((entry, index) => {
-              const transactionId = savedEntries[index]?.transactionId;
+              const transactionId = receipt.ids[index];
               const canEdit = isSaved && Boolean(transactionId);
               return (
                 <Pressable
@@ -202,40 +138,27 @@ export function VoiceResultSheet({ onSaved }: { onSaved: () => void }) {
           <View style={styles.actions}>
             {isSaved ? (
               <>
-                <Pressable
+                {saveState === 'saved' ? <Pressable
                   onPress={() => {
-                    try {
-                      softDeleteVoiceBatch(db, result.requestId);
-                    } catch {
-                      setError('撤销失败，这几笔还在账本中，请再试一次。');
-                      return;
-                    }
-                    trackAnalyticsEvent('voice_undone', { entryCount: result.entries.length });
+                    if (!undo(requestId, db)) return;
                     setPendingEditId(null);
-                    setSavedEntries([]);
                     setSheetVisible(false);
-                    onSaved();
                   }}
                   style={styles.undoButton}
                 >
                   <Text style={styles.undoText}>撤销</Text>
-                </Pressable>
+                </Pressable> : null}
                 <Pressable onPress={() => setSheetVisible(false)} style={styles.doneButton}>
                   <Text style={styles.doneText}>收好</Text>
                 </Pressable>
               </>
             ) : null}
-            {isSaving ? (
-              <View style={[styles.doneButton, styles.disabledButton]}>
-                <Text style={styles.doneText}>正在保存</Text>
-              </View>
-            ) : null}
             {saveState === 'failed' ? (
               <>
                 <Pressable onPress={() => setSheetVisible(false)} style={styles.undoButton}>
-                  <Text style={styles.undoText}>放弃</Text>
+                  <Text style={styles.undoText}>关闭</Text>
                 </Pressable>
-                <Pressable onPress={saveBatch} style={styles.doneButton}>
+                <Pressable onPress={() => retry(requestId, db)} style={styles.doneButton}>
                   <Text style={styles.doneText}>重试</Text>
                 </Pressable>
               </>
@@ -286,7 +209,7 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: 3,
     color: colors.inkTertiary,
-    fontSize: 10,
+    fontSize: 12,
   },
   total: {
     color: colors.ink,
@@ -301,7 +224,7 @@ const styles = StyleSheet.create({
   totalLabel: {
     marginBottom: 2,
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: '600',
   },
   entries: {
@@ -329,7 +252,7 @@ const styles = StyleSheet.create({
   entryMeta: {
     marginTop: 3,
     color: colors.inkTertiary,
-    fontSize: 10,
+    fontSize: 11,
   },
   entryAmount: {
     color: colors.blushDeep,
@@ -344,7 +267,7 @@ const styles = StyleSheet.create({
   undoHint: {
     marginTop: spacing.md,
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 12,
     textAlign: 'center',
   },
   actions: {

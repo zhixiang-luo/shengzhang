@@ -11,24 +11,36 @@ import { readLastExportAt } from '../db/dataSafetyRepository';
 import { useDatabase } from '../db/DatabaseProvider';
 import { countTransactions } from '../db/transactionRepository';
 import {
-  isAnalyticsEnabled,
+  loadAnalyticsPreference,
   setAnalyticsEnabled,
   trackAnalyticsEvent,
+  useAnalyticsPreference,
 } from '../services/analytics';
 import { formatLastExportAt } from '../features/dataSafety/dataSafetyMessages';
 import { colors, radii, spacing, typography } from '../theme/tokens';
+import { localDateKey } from '../utils/date';
 
 export default function SettingsScreen() {
   const db = useDatabase();
   const [transactionCount, setTransactionCount] = useState(0);
   const [categoryCount, setCategoryCount] = useState(0);
   const [lastExportAt, setLastExportAt] = useState<string | null>(null);
-  const [analyticsEnabled, setAnalyticsEnabledState] = useState(true);
+  const analytics = useAnalyticsPreference();
+  const privacyNotice = {
+    reading: '正在读取你的选择…',
+    saving: '正在保存…',
+    'read-error': '暂时无法读取你的选择，已暂停统计。',
+    'disable-error': '本次已停止统计，但关闭设置未保存。请在退出应用前重试。',
+    'enable-error': '开启失败，统计仍暂停。请重试。',
+    unavailable: '此版本已停用统计。',
+    ready: null,
+  }[analytics.status];
   const updates = useAppUpdates();
+  const nativeAvailable = Boolean(updates.nativeUpdate?.downloadUrl && updates.nativeUpdate.updateType !== 'none');
 
   useEffect(() => {
     trackAnalyticsEvent('settings_opened');
-    void isAnalyticsEnabled().then(setAnalyticsEnabledState);
+    void loadAnalyticsPreference();
   }, []);
 
   useFocusEffect(
@@ -50,22 +62,23 @@ export default function SettingsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.sectionLabel}>本机数据</Text>
+        <Text style={styles.sectionLabel}>本机账本</Text>
         <View style={styles.group}>
           <SettingRow label="账单" value={`${transactionCount} 笔`} />
-          <SettingRow label="分类" value={`${categoryCount} 个`} last />
-        </View>
-        <Text style={styles.note}>账本保存在本机，可离线记收入和支出。</Text>
-
-        <Text style={styles.sectionLabel}>分类</Text>
-        <View style={styles.group}>
           <SettingRow
             label="分类管理"
-            value="新增、改名、隐藏"
-            last
+            value={`${categoryCount} 个分类`}
             onPress={() => router.push('/categories')}
           />
+          <SettingRow
+            label="数据安全"
+            value="备份、恢复、导入旧账"
+            last
+            onPress={() => router.push('/data-safety')}
+          />
         </View>
+        <Text style={styles.note}>账本只保存在本机。换机或卸载前，请导出 JSON 备份，保存到手机以外的位置并验证文件。</Text>
+        {lastExportAt ? <Text style={styles.note}>最近发起备份分享 {formatLastExportAt(lastExportAt)}，请确认文件已保存。</Text> : null}
 
         <Text style={styles.sectionLabel}>效率</Text>
         <View style={styles.group}>
@@ -76,37 +89,35 @@ export default function SettingsScreen() {
             onPress={() => router.push('/screen-capture-settings')}
           />
         </View>
-        <Text style={styles.note}>Android 11+ 可开启控制中心磁贴；不需要输入金额也能完成记账。</Text>
-
-        <Text style={styles.sectionLabel}>数据与账号</Text>
-        <View style={styles.group}>
-          <SettingRow
-            label="数据安全"
-            value={lastExportAt ? '发起分享 ' + formatLastExportAt(lastExportAt) : '仅在本机'}
-            onPress={() => router.push('/data-safety')}
-          />
-          <SettingRow label="账号与云备份" value="后续版本" />
-          <SettingRow label="微信登录" value="暂缓评估" last />
-        </View>
+        <Text style={styles.note}>Android 11 及以上可添加快捷开关。主动触发后，付款页截图会发往云端识别，请先遮挡无关信息。</Text>
 
         <Text style={styles.sectionLabel}>隐私</Text>
         <View style={styles.group}>
           <View style={[styles.row, styles.analyticsRow]}>
             <View style={styles.analyticsCopy}>
               <Text style={styles.rowLabel}>匿名使用统计</Text>
-              <Text style={styles.analyticsHint}>只记录功能次数和账单条数，不含金额、分类、备注或录音。</Text>
+              <Text style={styles.analyticsHint}>通过匿名安装标识统计功能使用、时长、笔数和错误类型，不含账单内容或录音。关闭不影响记账。</Text>
             </View>
             <Switch
               accessibilityLabel="匿名使用统计"
-              onValueChange={(value) => {
-                setAnalyticsEnabledState(value);
-                void setAnalyticsEnabled(value);
-              }}
+              disabled={analytics.status !== 'ready'}
+              onValueChange={(value) => void setAnalyticsEnabled(value)}
               thumbColor={colors.surface}
               trackColor={{ false: colors.surfaceSunken, true: colors.blush }}
-              value={analyticsEnabled}
+              value={analytics.enabled}
             />
           </View>
+          {privacyNotice ? <View style={styles.notice}>
+            <Text accessibilityLiveRegion="polite" style={styles.analyticsHint}>{privacyNotice}</Text>
+            {analytics.status.endsWith('-error') ? (
+              <Pressable accessibilityRole="button" style={styles.retry} onPress={() => {
+                if (analytics.status === 'read-error') void loadAnalyticsPreference(true);
+                else void setAnalyticsEnabled(analytics.status === 'enable-error');
+              }}>
+                <Text style={styles.retryText}>{analytics.status === 'read-error' ? '重新读取' : '重新保存'}</Text>
+              </Pressable>
+            ) : null}
+          </View> : null}
         </View>
 
         <Text style={styles.sectionLabel}>帮助与反馈</Text>
@@ -123,9 +134,12 @@ export default function SettingsScreen() {
         <View style={styles.group}>
           <SettingRow
             label="检查更新"
-            value={updateStatusLabel(updates.status)}
+            value={updates.nativeChecking ? '正在检查…' :
+              updates.status === 'up-to-date' && nativeAvailable ? '有新安装包' :
+              updates.status === 'up-to-date' && (updates.nativeError || !updates.nativeUpdate) ? '再检查一次' :
+              updateStatusLabel(updates.status)}
             onPress={
-              updates.status === 'unsupported'
+              updates.status === 'unsupported' || updates.nativeChecking || updates.status === 'downloading'
                 ? undefined
                 : () => void updates.check(true)
             }
@@ -167,8 +181,8 @@ export default function SettingsScreen() {
           {updates.nativeError ??
             updates.error ??
             (updates.info.enabled
-              ? `兼容更新会自动下载；安装包更新需覆盖安装并保留账本。更新通道：${updates.info.channel ?? '未配置'}`
-              : 'Expo Go 会直接加载开发服务器；独立安装包支持 OTA 更新。')}
+              ? '小更新会自动下载，重启后生效。更换安装包前请先验证备份，覆盖安装，别先卸载。'
+              : '当前版本暂不支持应用内更新。')}
         </Text>
 
         <Text style={styles.sectionLabel}>关于</Text>
@@ -176,8 +190,8 @@ export default function SettingsScreen() {
           <Text style={styles.aboutName}>声账</Text>
           <Text style={styles.aboutTagline}>说一句，就记好。</Text>
           <Text style={styles.aboutVersion}>
-            MVP {Constants.expoConfig?.version ?? '0.1.3'} · Expo 58
-            {updates.info.channel ? ` · ${updates.info.channel}` : ''}
+            版本 {Constants.expoConfig?.version ?? '未知'}
+            {!updates.info.isEmbeddedLaunch && updates.info.createdAt ? ` · 更新发布于 ${localDateKey(updates.info.createdAt)}` : ''}
           </Text>
         </View>
       </ScrollView>
@@ -196,7 +210,7 @@ function updateStatusLabel(status: ReturnType<typeof useAppUpdates>['status']) {
     case 'up-to-date':
       return '已是最新';
     case 'unsupported':
-      return 'Expo Go 预览';
+      return '暂不支持';
     case 'error':
       return '检查失败';
     default:
@@ -273,7 +287,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xxl,
     marginBottom: spacing.sm,
     color: colors.inkTertiary,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.8,
   },
@@ -300,10 +314,14 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   rowValue: {
+    flexShrink: 1,
+    textAlign: 'right',
     color: colors.inkTertiary,
     fontSize: 12,
   },
   rowTrailing: {
+    flexShrink: 1,
+    marginLeft: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -312,6 +330,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.canvas,
   },
   analyticsRow: {
+    paddingVertical: spacing.md,
     minHeight: 76,
     gap: spacing.lg,
   },
@@ -321,15 +340,29 @@ const styles = StyleSheet.create({
   analyticsHint: {
     marginTop: 4,
     color: colors.inkTertiary,
-    fontSize: 10,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 19,
+  },
+  notice: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.md,
+  },
+  retry: {
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    minHeight: 44,
+  },
+  retryText: {
+    color: colors.blushDeep,
+    fontSize: 14,
+    fontWeight: '600',
   },
   note: {
     marginTop: spacing.sm,
     paddingHorizontal: 4,
     color: colors.inkTertiary,
-    fontSize: 10,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 19,
   },
   aboutCard: {
     padding: spacing.xl,
@@ -348,7 +381,7 @@ const styles = StyleSheet.create({
   },
   aboutVersion: {
     marginTop: spacing.xl,
-    color: 'rgba(255, 253, 248, 0.46)',
-    fontSize: 10,
+    color: colors.surfaceSunken,
+    fontSize: 12,
   },
 });

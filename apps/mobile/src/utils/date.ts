@@ -41,7 +41,7 @@ export function formatDayHeading(isoOrDate: string | Date): string {
       ? '今天'
       : localDateKey(date) === localDateKey(yesterday)
         ? '昨天'
-        : `${date.getMonth() + 1}月${date.getDate()}日`;
+        : `${date.getFullYear() === today.getFullYear() ? '' : date.getFullYear() + '年'}${date.getMonth() + 1}月${date.getDate()}日`;
   return `${prefix} · ${WEEKDAYS[date.getDay()]}`;
 }
 

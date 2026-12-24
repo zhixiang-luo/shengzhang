@@ -43,7 +43,11 @@ console.log(`语音开始 / 完成     ${summary.voiceStarted} / ${summary.voice
 console.log(`语音保存 / 撤销     ${summary.voiceSaved} / ${summary.voiceUndone}`);
 console.log(`语音取消 / 失败     ${summary.voiceCancelled} / ${summary.voiceFailed}`);
 console.log(`语音完成 / 保存率   ${percent(summary.voiceCompletionRate)} / ${percent(summary.voiceSaveRate)}`);
-console.log(`语音时延 P50/P95    ${milliseconds(summary.voiceLatencyP50Ms)} / ${milliseconds(summary.voiceLatencyP95Ms)}`);
+console.log(`网关整理 P50/P95    ${milliseconds(summary.voiceLatencyP50Ms)} / ${milliseconds(summary.voiceLatencyP95Ms)}`);
+for (const [key, name] of [['final', '转写结束'], ['parsed', '整理返回'], ['committed', '写入本机'], ['visible', '结果可见']] as const) {
+  const timing = summary.voiceTiming[key];
+  console.log('松手至' + name + ' P50/P95    ' + milliseconds(timing.p50) + ' / ' + milliseconds(timing.p95) + '  n=' + timing.samples);
+}
 console.log(`语音记账条数        ${summary.voiceEntriesRecorded}`);
 console.log(`手动新增账单        ${summary.manualTransactionsCreated}`);
 console.log(`快捷记账保存        ${summary.quickCaptureSaved}`);

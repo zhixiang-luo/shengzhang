@@ -5,7 +5,7 @@ import {
   type ScreenCaptureStatus,
 } from '@shengzhang/screen-capture';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, AppState, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -18,12 +18,29 @@ import { colors, radii, spacing, typography } from '../theme/tokens';
 export default function ScreenCaptureSettingsScreen() {
   const db = useDatabase();
   const [status, setStatus] = useState<ScreenCaptureStatus | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [consentFailed, setConsentFailed] = useState(false);
+  const revision = useRef(0);
   const [requestingTile, setRequestingTile] = useState(false);
   const [cloudEnabled, setCloudEnabled] = useState(false);
 
   const refresh = useCallback(() => {
-    void getScreenCaptureStatus().then(setStatus).catch(() => setStatus(null));
-    void getScreenCloudConsent().then(setCloudEnabled).catch(() => setCloudEnabled(false));
+    const request = ++revision.current;
+    setStatusFailed(false);
+    void getScreenCaptureStatus().then(next => {
+      if (request === revision.current) setStatus(next);
+    }).catch(() => {
+      if (request !== revision.current) return;
+      setStatus(null);
+      setStatusFailed(true);
+    });
+    void getScreenCloudConsent().then(next => {
+      if (request !== revision.current) return;
+      setCloudEnabled(next);
+      setConsentFailed(false);
+    }).catch(() => {
+      if (request === revision.current) setConsentFailed(true);
+    });
   }, []);
 
   useFocusEffect(
@@ -74,7 +91,7 @@ export default function ScreenCaptureSettingsScreen() {
   };
   const withCloudConsent = (action: () => Promise<void>) => {
     if (cloudEnabled) { runAction(action); return; }
-    Alert.alert('开启快捷记账', '点击快捷入口后，声账会把当前截图发送到云端视觉模型，直接提取金额、内容、时间和分类。截图可能含姓名、余额、卡号，建议遮盖无关信息再分享。声账服务不长期保存图片，供应商按其条款处理。同意一次后每次点击直接识别，可随时关闭。', [
+    Alert.alert('开启快捷记账', '点击快捷入口后，声账会把当前截图和可用分类发送到云端识别服务，直接提取金额、内容、时间和分类。截图可能含姓名、余额、卡号，建议遮盖无关信息再分享。声账服务不长期保存图片，供应商按其条款处理。同意一次后每次点击直接识别，可随时关闭。', [
       { text: '暂不开启', style: 'cancel' },
       { text: '同意并开启', onPress: () => runAction(async () => {
         await setScreenCloudConsent(true);
@@ -107,13 +124,18 @@ export default function ScreenCaptureSettingsScreen() {
             <Icon name="ledger" size={25} color={colors.blushDeep} />
           </View>
           <Text style={styles.heroEyebrow}>付款之后，顺手记好</Text>
-          <Text style={styles.heroTitle}>留在付款页，就记好</Text>
+          <Text style={styles.heroTitle}>在付款页直接记账</Text>
           <Text style={styles.heroText}>
             在付款详情页点“声账记账”，核对金额、内容和时间。点一次“确定收好了”就入账，卡片自动收起。
           </Text>
         </View>
 
-        {supported ? (
+        {statusFailed ? (
+          <Pressable accessibilityRole="button" style={styles.unsupportedCard} onPress={refresh}>
+            <Text style={styles.unsupportedTitle}>暂时无法读取快捷记账状态</Text>
+            <Text style={styles.unsupportedText}>点此重新检查。你也可以继续用语音或手动记账。</Text>
+          </Pressable>
+        ) : supported ? (
           <View style={styles.setupGroup}>
             <Pressable
               disabled={accessibilityReady}
@@ -170,8 +192,8 @@ export default function ScreenCaptureSettingsScreen() {
             </Text>
             <Text style={styles.unsupportedText}>
               {status === null ? '请稍候，正在确认快捷记账是否可用。' : ios
-                ? 'iOS 不允许普通 App 静默读取其他 App 的屏幕。后续会通过“快捷指令截屏 → 声账确认”接入，不需要开无障碍权限。'
-                : '付款页快捷记账需要包含原生模块的 Android 11+ 安装包，Expo Go 和网页预览无法使用真实读屏。'}
+                ? '当前 iPhone 版本暂不支持付款页快捷记账。你仍可用语音或手动记账。'
+                : '请使用 Android 11 及以上系统和最新版声账安装包。你仍可用语音或手动记账。'}
             </Text>
           </View>
         )}
@@ -189,9 +211,13 @@ export default function ScreenCaptureSettingsScreen() {
           <View style={styles.setupRow}>
             <View style={styles.setupCopy}>
               <Text style={styles.setupTitle}>云端图片识别</Text>
-              <Text style={styles.setupText}>识别当前付款页的金额、内容和时间。首次同意后直接识别；关闭后可手动或语音记账。</Text>
+              <Text style={styles.setupText}>{consentFailed ? '无法读取开关状态，请重试。' : '首次同意后，每次主动触发会发送截图和可用分类供识别。关闭后仍可使用手动或语音记账。'}</Text>
             </View>
-            <Switch accessibilityLabel="云端图片识别" value={cloudEnabled} onValueChange={changeCloud} trackColor={{ true: colors.blushDeep }} />
+            {consentFailed ? (
+              <Pressable accessibilityRole="button" onPress={refresh} style={styles.headerButton} accessibilityLabel="重新读取云端识别设置">
+                <Text style={styles.setupTitle}>重试</Text>
+              </Pressable>
+            ) : <Switch accessibilityLabel="云端图片识别" value={cloudEnabled} onValueChange={changeCloud} trackColor={{ true: colors.blushDeep }} />}
           </View>
         </View>
         <View style={styles.privacyCard}>
@@ -208,7 +234,7 @@ export default function ScreenCaptureSettingsScreen() {
           </View>
           <View style={styles.previewCopy}>
             <Text style={styles.previewTitle}>打开微信支付示例</Text>
-            <Text style={styles.previewText}>查看应用内分享确认卡，预览不写账本。</Text>
+            <Text style={styles.previewText}>只看示例，不会截图、上传或记账。</Text>
           </View>
           <Icon name="chevron-right" size={16} color={colors.inkTertiary} />
         </Pressable>

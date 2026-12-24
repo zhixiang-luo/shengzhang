@@ -41,16 +41,17 @@ function resolveMonthParam(value: string | string[] | undefined): string {
     : currentMonthKey();
 }
 
-function comparisonLabel(direction: 'up' | 'down' | 'same' | 'no_baseline', percent: number | null) {
-  if (direction === 'no_baseline') return '上月无记录';
-  if (direction === 'same') return '与上月持平';
-  return `较上月 ${percent !== null && percent > 0 ? '+' : ''}${percent ?? 0}%`;
+function comparisonLabel(direction: 'up' | 'down' | 'same' | 'no_baseline', percent: number | null, day: number | null) {
+  const period = day ? '上月同期' : '上月';
+  if (direction === 'no_baseline') return period + '无支出';
+  if (direction === 'same') return '与' + period + '持平';
+  return `较${period} ${percent !== null && percent > 0 ? '+' : ''}${percent ?? 0}%`;
 }
 
 export default function ReviewScreen() {
   const params = useLocalSearchParams<{ month?: string | string[] }>();
   const monthKey = resolveMonthParam(params.month);
-  const { month, review, categories, loading, error, refresh } =
+  const { month, review, change, categories, loading, error, refresh } =
     useMonthlyReview(monthKey);
   const [shareVisible, setShareVisible] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -135,7 +136,7 @@ export default function ReviewScreen() {
           <Icon name="back" size={20} color={colors.inkSecondary} />
         </Pressable>
         <View style={styles.headerCopy}>
-          <Text style={styles.headerTitle}>本月回顾</Text>
+          <Text style={styles.headerTitle}>月度回顾</Text>
           <Text style={styles.headerMonth}>{formatMonth(month)}</Text>
         </View>
         <View style={styles.headerSpace} />
@@ -169,9 +170,9 @@ export default function ReviewScreen() {
             <Text style={styles.emptyBody}>
               记下第一笔后，这里会替你整理出支出流向、语音记录和一个月里最值得回看的事实。
             </Text>
-            <Pressable onPress={() => router.push('/entry')} style={styles.emptyButton}>
+            <Pressable onPress={() => router.push({ pathname: '/entry', params: { viewMonth: monthKey } })} style={styles.emptyButton}>
               <Icon name="plus" size={17} color={colors.surface} />
-              <Text style={styles.emptyButtonText}>记下第一笔</Text>
+              <Text style={styles.emptyButtonText}>{monthKey === currentMonthKey() ? '记下第一笔' : '补记一笔，请选择日期'}</Text>
             </Pressable>
           </View>
         ) : null}
@@ -189,23 +190,38 @@ export default function ReviewScreen() {
                 </Text>
                 <View style={styles.heroPill}>
                   <Text style={styles.heroPillText}>
-                    {comparisonLabel(review.comparison.direction, review.comparison.percent)}
+                    {comparisonLabel(review.comparison.direction, review.comparison.percent, review.comparisonThroughDay)}
                   </Text>
                 </View>
               </View>
             </View>
 
+            {change ? (
+              <Pressable accessibilityRole="button" style={styles.changeCard} onPress={() => {
+                const through = review.comparisonThroughDay ?? new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+                router.push({ pathname: '/search', params: { categoryId: change.id,
+                  startDate: monthKey + '-01', endDate: monthKey + '-' + String(through).padStart(2, '0') } });
+              }}>
+                <Text style={styles.changeTitle}>
+                  {categoryMap.get(change.id)?.name ?? '该分类'}较{review.comparisonThroughDay ? '上月同期' : '上月'}{change.change > 0 ? '多' : '少'}花 ¥{formatCents(Math.abs(change.change))}
+                </Text>
+                <Text style={styles.changeDetail}>
+                  记录从 {change.previous} 笔变为 {change.current} 笔，平均每笔从 ¥{formatCents(change.oldMean)} 变为 ¥{formatCents(change.newMean)}。
+                </Text>
+                <Text style={styles.changeLink}>查看本期明细 →</Text>
+              </Pressable>
+            ) : null}
             <View style={styles.totalCard}>
               <View style={styles.totalMain}>
                 <Text style={styles.totalLabel}>支出</Text>
-                <Text style={styles.totalAmount}>¥{formatCents(review.expenseMinor)}</Text>
+                <Text style={styles.totalAmount} numberOfLines={1} adjustsFontSizeToFit>¥{formatCents(review.expenseMinor)}</Text>
               </View>
               <View style={styles.totalDivider} />
               <View style={styles.totalSide}>
                 <Text style={styles.totalSideLabel}>收入</Text>
-                <Text style={styles.totalSideValue}>¥{formatCents(review.incomeMinor)}</Text>
+                <Text style={styles.totalSideValue} numberOfLines={1} adjustsFontSizeToFit>¥{formatCents(review.incomeMinor)}</Text>
                 <Text style={styles.totalSideLabel}>结余</Text>
-                <Text
+                <Text numberOfLines={1} adjustsFontSizeToFit
                   style={[
                     styles.totalSideValue,
                     review.balanceMinor >= 0 && styles.incomeAmount,
@@ -219,15 +235,15 @@ export default function ReviewScreen() {
             <View style={styles.metricRow}>
               <View style={styles.metric}>
                 <Text style={styles.metricLabel}>日均支出</Text>
-                <Text style={styles.metricValue}>¥{formatCents(review.dailyAverageMinor)}</Text>
+                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>¥{formatCents(review.dailyAverageMinor)}</Text>
               </View>
               <View style={styles.metric}>
                 <Text style={styles.metricLabel}>最高支出日</Text>
-                <Text style={styles.metricValue}>{highestDay}</Text>
+                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>{highestDay}</Text>
               </View>
               <View style={styles.metric}>
                 <Text style={styles.metricLabel}>语音记账</Text>
-                <Text style={styles.metricValue}>{review.voiceTransactionCount} 笔</Text>
+                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>{review.voiceTransactionCount} 笔</Text>
               </View>
             </View>
 
@@ -273,7 +289,7 @@ export default function ReviewScreen() {
                   />
                 </View>
                 <Text style={styles.categoryNote}>
-                  这是本月最大的一类支出。去统计页可以继续看这一类的二级构成。
+                  这是当月最大的一类支出。可在统计页展开，查看各子分类明细。
                 </Text>
               </View>
             ) : null}
@@ -286,7 +302,7 @@ export default function ReviewScreen() {
                 <Text style={styles.voiceTitle}>
                   {review.voiceTransactionCount > 0
                     ? `${review.voiceTransactionCount} 笔是你说出来的`
-                    : '这个月都用手动记账'}
+                    : '这个月还没有语音账单'}
                 </Text>
                 <Text style={styles.voiceBody}>
                   语音只用于当次识别，账本本身留在本机。分享卡默认也不带具体账目。
@@ -298,7 +314,7 @@ export default function ReviewScreen() {
               <Text style={styles.shareEyebrow}>A QUIET MONTHLY CARD</Text>
               <Text style={styles.shareTitle}>留下一张不带账目细节的月卡</Text>
               <Text style={styles.shareBody}>
-                默认只展示分类占比区间、趋势方向、语音笔数和品牌入口，不显示金额、备注、商户或具体日期。
+                会显示月份和总笔数，有支出或语音账单时还会显示占比区间或语音笔数。分享前可以先预览。
               </Text>
               <Pressable onPress={openPreview} style={styles.shareButton}>
                 <Icon name="share" size={18} color={colors.surface} />
@@ -320,7 +336,7 @@ export default function ReviewScreen() {
       >
         <SafeAreaView style={styles.modalSafeArea}>
           <View style={styles.modalBackdrop} />
-          <View style={styles.modalSheet}>
+          <ScrollView style={styles.modalSheet} contentContainerStyle={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>分享预览</Text>
@@ -358,7 +374,7 @@ export default function ReviewScreen() {
                 {sharing ? '正在生成高清图片' : '分享 PNG'}
               </Text>
             </Pressable>
-          </View>
+          </ScrollView>
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
@@ -396,7 +412,7 @@ const styles = StyleSheet.create({
   headerMonth: {
     marginTop: 2,
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 12,
   },
   headerSpace: {
     width: 44,
@@ -433,7 +449,7 @@ const styles = StyleSheet.create({
   },
   heroEyebrow: {
     color: colors.sand,
-    fontSize: 8,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.3,
   },
@@ -447,16 +463,14 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   heroFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing.md,
     marginTop: spacing.xl,
   },
   heroMeta: {
-    flex: 1,
-    color: 'rgba(255, 253, 248, 0.5)',
-    fontSize: 9,
+    color: colors.surfaceSunken,
+    fontSize: 12,
   },
   heroPill: {
     paddingHorizontal: 9,
@@ -466,9 +480,13 @@ const styles = StyleSheet.create({
   },
   heroPillText: {
     color: colors.blushSoft,
-    fontSize: 8,
+    fontSize: 11,
     fontWeight: '700',
   },
+  changeCard: { padding: 18, borderRadius: 20, backgroundColor: colors.sageSoft, gap: 8, marginTop: 14 },
+  changeTitle: { color: colors.ink, fontWeight: '700', fontSize: 17, lineHeight: 24 },
+  changeDetail: { color: colors.inkSecondary, fontSize: 14, lineHeight: 22 },
+  changeLink: { color: colors.income, fontSize: 14, fontWeight: '600' },
   totalCard: {
     flexDirection: 'row',
     alignItems: 'stretch',
@@ -508,7 +526,7 @@ const styles = StyleSheet.create({
   },
   totalSideLabel: {
     color: colors.inkTertiary,
-    fontSize: 8,
+    fontSize: 11,
   },
   totalSideValue: {
     marginBottom: 6,
@@ -537,7 +555,7 @@ const styles = StyleSheet.create({
   },
   metricLabel: {
     color: colors.inkTertiary,
-    fontSize: 8,
+    fontSize: 11,
   },
   metricValue: {
     marginTop: 6,
@@ -566,7 +584,7 @@ const styles = StyleSheet.create({
   },
   cardHint: {
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 12,
   },
   categoryMain: {
     flexDirection: 'row',
@@ -590,6 +608,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   categoryName: {
+    flexShrink: 1,
     color: colors.ink,
     fontFamily: typography.display,
     fontSize: 22,
@@ -620,8 +639,8 @@ const styles = StyleSheet.create({
   categoryNote: {
     marginTop: spacing.md,
     color: colors.inkTertiary,
-    fontSize: 9,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 19,
   },
   voiceCard: {
     flexDirection: 'row',
@@ -651,8 +670,8 @@ const styles = StyleSheet.create({
   voiceBody: {
     marginTop: 4,
     color: colors.inkSecondary,
-    fontSize: 9,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 19,
   },
   shareSection: {
     marginTop: spacing.xl,
@@ -664,7 +683,7 @@ const styles = StyleSheet.create({
   },
   shareEyebrow: {
     color: colors.blushDeep,
-    fontSize: 8,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.1,
   },
@@ -777,13 +796,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(24, 20, 18, 0.58)',
   },
   modalSheet: {
+    flexGrow: 0,
     maxHeight: '94%',
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.xl,
     borderTopLeftRadius: radii.xl,
     borderTopRightRadius: radii.xl,
     backgroundColor: colors.canvas,
+  },
+  modalContent: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.xl,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -799,7 +821,7 @@ const styles = StyleSheet.create({
   modalHint: {
     marginTop: 3,
     color: colors.inkTertiary,
-    fontSize: 9,
+    fontSize: 12,
   },
   modalClose: {
     width: 44,
@@ -817,8 +839,8 @@ const styles = StyleSheet.create({
   privacyNote: {
     marginTop: spacing.md,
     color: colors.inkTertiary,
-    fontSize: 9,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 19,
     textAlign: 'center',
   },
   shareError: {

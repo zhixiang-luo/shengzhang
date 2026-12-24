@@ -5,7 +5,9 @@ import {
   dateFromLocalDateKey,
   matchesLedgerSearch,
   normalizeLedgerSearchFilters,
+  presetDates,
   statsCategorySearchParams,
+  togglePreset,
   updateSearchDate,
 } from './ledgerSearch';
 
@@ -46,6 +48,29 @@ const entries = [
 ];
 
 describe('ledger search filters', () => {
+  it('uses seven local days inclusive across a year boundary', () => {
+    const today = new Date(2027, 0, 2, 0, 1);
+    expect(presetDates('今天', today)).toEqual({ startDate: '2027-01-02', endDate: '2027-01-02' });
+    expect(presetDates('近7天', today)).toEqual({ startDate: '2026-12-27', endDate: '2027-01-02' });
+    expect(presetDates('上月', today)).toEqual({ startDate: '2026-12-01', endDate: '2026-12-31' });
+  });
+
+  it('uses complete calendar months including leap days and a short previous month', () => {
+    const leap = { startDate: '2024-02-01', endDate: '2024-02-29' };
+    expect(presetDates('本月', new Date(2024, 1, 10))).toEqual(leap);
+    expect(presetDates('上月', new Date(2024, 2, 31))).toEqual(leap);
+    expect(presetDates('上月', new Date(2025, 2, 31)).endDate).toBe('2025-02-28');
+  });
+
+  it('switches and clears both dates without discarding other search terms', () => {
+    const draft = { query: '包子', categoryId: 'expense-food', minAmount: '10', type: 'expense' as const };
+    const date = new Date(2026, 10, 5);
+    const week = presetDates('近7天', date);
+    const withWeek = togglePreset(togglePreset(draft, presetDates('上月', date)), week);
+    expect(withWeek).toEqual({ ...draft, ...week });
+    expect(matchesLedgerSearch(entries[0]!, normalizeLedgerSearchFilters(withWeek), categoryById)).toBe(true);
+    expect(togglePreset(withWeek, week)).toEqual({ ...draft, startDate: null, endDate: null });
+  });
   it('opens exactly the expenses that make up the selected monthly subcategory total', () => {
     const base = { ...entries[0]!, categoryId: 'shopping', subcategoryId: 'clothes' };
     const rows = [

@@ -3,6 +3,12 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
+const focusedReaders = new Set<() => void>();
+
+export function refreshAfterVoiceWrite() {
+  for (const refresh of focusedReaders) refresh();
+}
+
 /**
  * Native overlays can update SQLite while the current route stays focused or
  * while the app sits in the background. Keep the listeners for the whole
@@ -14,6 +20,8 @@ export function useForegroundRefresh(refresh: () => void): void {
 
   useFocusEffect(useCallback(() => {
     refresh();
+    focusedReaders.add(refresh);
+    return () => { focusedReaders.delete(refresh); };
   }, [refresh]));
 
   useEffect(() => {

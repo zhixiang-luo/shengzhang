@@ -73,7 +73,7 @@ const environmentSchema = z.object({
   APP_UPDATE_ANDROID_LATEST_VERSION: z
     .string()
     .regex(/^\d+\.\d+\.\d+$/)
-    .default('0.3.3'),
+    .default('0.3.5'),
   APP_UPDATE_ANDROID_MINIMUM_VERSION: z
     .string()
     .regex(/^\d+\.\d+\.\d+$/)
@@ -81,9 +81,14 @@ const environmentSchema = z.object({
   APP_UPDATE_ANDROID_DOWNLOAD_URL: z
     .url()
     .default(
-      'https://download.bigai.xin/releases/shengzhang-0.3.3-preview.apk?download=latest&version=0.3.3',
+      'https://download.bigai.xin/releases/shengzhang-0.3.5-preview.apk?download=latest&version=0.3.5',
     ),
-  APP_UPDATE_ANDROID_RELEASE_NOTES: appUpdateReleaseNotesSchema,
+  APP_UPDATE_ANDROID_RELEASE_NOTES: z.preprocess(value => value ?? JSON.stringify([
+    '搜索里输入「上月打车花了多少」点搜索，查全部匹配的收支合计。切到「最近记入」可找刚补记的账。',
+    '语音金额或收支方向有疑点时，核对标出的行后一起保存。普通记账仍然松手即记。',
+    '月度回顾新增分类变化和明细。设置 → 数据安全 → 验证备份与试恢复，可选回 JSON 检查与本机是否一致。',
+    '先导出并验证 JSON 备份，再下载新版直接覆盖安装。不要卸载旧版。',
+  ]), appUpdateReleaseNotesSchema),
   APP_UPDATE_IOS_LATEST_VERSION: z
     .string()
     .regex(/^\d+\.\d+\.\d+$/)
